@@ -49,6 +49,7 @@ var _candidates_day := -1
 ## Way stations: when each horse was last fed at one (horse index -> play_time).
 var _way_fed := {}
 var _way_timer := 0.0
+var _was_night := false
 var _hungry_warned := {}  ## Couriers already told their horse is very hungry.
 
 
@@ -144,6 +145,12 @@ func _process(delta: float) -> void:
 	town_map.set_hovered(town_map.building_at(get_global_mouse_position()))
 	_pay_wages(delta)
 	night.color = Color.WHITE.lerp(NIGHT_TINT, GameState.darkness())
+	if GameState.is_night() != _was_night:
+		_was_night = GameState.is_night()
+		if _was_night:
+			hud.show_hint("Night falls: deliveries stop until 6 AM. You can still move couriers, camp, or sleep at a hotel to skip ahead.")
+		else:
+			hud.show_hint("Morning: back to work.")
 	# Telegram countdowns and horse hunger tick in the UI once a second.
 	_ui_timer += delta
 	if _ui_timer >= 1.0:

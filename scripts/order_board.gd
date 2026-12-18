@@ -114,6 +114,14 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	# Night: business stops until 6 AM. No new orders, and the ones waiting
+	# don't get older (no giving up, no rivals taking them, deadlines hold).
+	if GameState.is_night():
+		for o in orders:
+			o.created += delta
+			if o.deadline > 0.0:
+				o.deadline += delta
+		return
 	# Telegrams nobody picked up in time are sent some other way.
 	var stale := orders.filter(func(o: Order) -> bool: return o.is_telegram() and o.time_left() <= 0.0)
 	for o in stale:
