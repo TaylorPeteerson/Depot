@@ -91,6 +91,7 @@ func start_event(kind := "") -> String:
 		text = data.text % hours
 	GameState.events.append({"kind": kind, "town": town, "until": GameState.play_time + float(data.time)})
 	GameState.dangers_changed.emit()
+	GameState.add_news("%s%s." % [data.name, " in " + town if town != "" else ""], 7)
 	main.hud.show_letter("News from the territory: %s" % data.name, text)
 	if kind == "festival":
 		main.order_board.spawn_festival(town)

@@ -18,6 +18,7 @@ signal couriers_menu_requested
 signal roads_requested
 signal company_requested
 signal camp_requested
+signal paper_requested  ## Milestone 8: the morning newspaper.
 
 const SPEEDS := [0.0, 1.0, 2.0, 4.0]
 const SPEED_LABELS := ["Pause", "1x", "2x", "4x"]
@@ -165,6 +166,9 @@ func set_selected_order(order: Order) -> void:
 		_selected_label.text = "Selected: %s. Click the %s on the map (Esc to cancel)." % [order.describe(), order.destination]
 		if order.out_of_town:
 			_selected_label.text += "\nIt's out of town: press M to see the map."
+		var rail: Node = get_tree().get_first_node_in_group("railroad")
+		if rail and rail.rail_problem(order, null) == "":
+			_selected_label.text += "\nOr click the depot in its town to send it by train (fee $%d)." % GameState.rail_fee(order)
 	_selected_label.visible = order != null
 
 
@@ -492,6 +496,7 @@ func _build_menu_bar() -> void:
 	_roads_button = _menu_button(row, "Roads", "Build roads across the territory (R)", func() -> void: roads_requested.emit())
 	_roads_button.visible = GameState.has_territory
 	_menu_button(row, "Company", "Your company: name and colours, reputation, land, branches, the ledger and your skills (P)", func() -> void: company_requested.emit())
+	_menu_button(row, "Paper", "%s: news of your company, the rivals and the territory (N)" % RailData.PAPER_NAME, func() -> void: paper_requested.emit())
 	_menu_button(row, "Game", "Save, load or start over (Ctrl+S saves)", func() -> void: game_menu_requested.emit())
 
 

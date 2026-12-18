@@ -163,6 +163,9 @@ func _shipment_exists(id: int) -> bool:
 		for o in courier.assigned:
 			if o.id == id:
 				return true
+	for sh in GameState.rail_shipments:  # Riding a train (Milestone 8).
+		if int(sh.order.id) == id:
+			return true
 	return false
 
 

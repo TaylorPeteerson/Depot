@@ -34,6 +34,7 @@ const KIND_WEIGHTS := {
 	"telegram": 0.5,
 	"territory": 1.3,
 	"valuable": 0.35,
+	"rail": RailData.RAIL_ORDER_WEIGHT,
 }
 
 ## Base pay before the distance bonus.
@@ -95,7 +96,8 @@ const TELEGRAPH_MAIL_WEIGHT := 4
 const TELEGRAM_PAY_PER_TILE := 0.5
 const SECTION_BRANCHES := "Branch offices"
 const SECTION_VALUABLES := "Strongboxes  (horse or cargo wagon)"
-const SECTIONS := [SECTION_TELEGRAM, SECTION_VALUABLES, SECTION_CONTRACT, SECTION_LETTERS, SECTION_PARCELS, SECTION_AWAY, SECTION_SPRINGS, SECTION_TERRITORY, SECTION_WAGON, SECTION_BRANCHES]
+const SECTION_RAIL := "Off the train  (depots)"
+const SECTIONS := [SECTION_TELEGRAM, SECTION_VALUABLES, SECTION_CONTRACT, SECTION_RAIL, SECTION_LETTERS, SECTION_PARCELS, SECTION_AWAY, SECTION_SPRINGS, SECTION_TERRITORY, SECTION_WAGON, SECTION_BRANCHES]
 
 var orders: Array[Order] = []
 var _next_id := 1
@@ -215,6 +217,8 @@ func available_kinds() -> Array[String]:
 		kinds.append("territory")
 	if GameState.has_outskirts and (GameState.has_horse() or (GameState.has_wagon and GameState.wagon_type == "cargo")):
 		kinds.append("valuable")
+	if GameState.has_railroad:
+		kinds.append("rail")
 	return kinds
 
 
@@ -247,6 +251,7 @@ func spawn_random() -> void:
 				"telegram": spawn_telegram()
 				"territory": spawn_territory()
 				"valuable": spawn_valuable()
+				"rail": spawn_rail()
 			return
 
 
@@ -283,7 +288,7 @@ func spawn_telegram() -> void:
 	var office := town_map.find_building(TELEGRAPH)
 	var places := town_map.buildings.filter(func(b: TownBuilding) -> bool:
 		return b != office and GameState.is_open(b.name) and town_map.is_unlocked(b) and not b.territory \
-			and not b.is_post_office)
+			and not b.is_post_office and not b.station)
 	if places.is_empty():
 		return
 	var from: TownBuilding = places.pick_random()
@@ -414,6 +419,32 @@ func spawn_valuable() -> void:
 	if order:
 		var tiles := town_map.find_path(from.door_world(), to.door_world()).size()
 		order.pay = roundi((DangerData.VALUABLE_BASE_PAY + tiles / DangerData.VALUABLE_TILES_PER_DOLLAR) * rep_multiplier(from, to) * _festival_mult(from, to))
+		orders_changed.emit(orders)
+
+
+## Milestone 8: express goods and mail off the train, from a depot to someone
+## in its town, or now and then something going out on the train.
+func spawn_rail() -> void:
+	var depots := town_map.buildings.filter(func(b: TownBuilding) -> bool: return b.station and town_map.is_unlocked(b))
+	if depots.is_empty():
+		return
+	var depot: TownBuilding = depots.pick_random()
+	var town := town_map.town_of(depot)
+	var size := _letter_or_parcel()
+	if randf() < RailData.RAIL_FREIGHT_CHANCE and GameState.company_could_carry(Order.new(0, "", "", 0, Order.Size.FREIGHT)):
+		size = Order.Size.FREIGHT
+	var choices := town_map.buildings_in(town).filter(func(b: TownBuilding) -> bool:
+		return size == Order.Size.LETTER or not NO_PARCELS.has(b.name))
+	if choices.is_empty():
+		return
+	var other: TownBuilding = choices.pick_random()
+	var order: Order
+	if randf() < RailData.RAIL_OUTBOUND_CHANCE:
+		order = _add(other, depot, size, SECTION_RAIL)
+	else:
+		order = _add(depot, other, size, SECTION_RAIL)
+	if order:
+		order.pay += RailData.RAIL_ORDER_BONUS
 		orders_changed.emit(orders)
 
 

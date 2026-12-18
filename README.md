@@ -15,7 +15,7 @@ See `GAME_DESIGN.md` in the project files for the full design.
 
 - **Drag** with the mouse to pan the map. **Mouse wheel** zooms.
 - Menu buttons along the bottom: **Orders** (O), **Couriers** (K), **Contracts** (C),
-  **Outskirts/Town** (M), **Roads** (R), **Company** (P) and **Game**. The orders list and every menu can be dragged around by its title.
+  **Outskirts/Town** (M), **Roads** (R), **Company** (P), **Paper** (N) and **Game**. The orders list and every menu can be dragged around by its title.
 - Click **Orders** to open the orders list. Pick an
   order, then click the building it goes to. The selected courier adds it to its
   route: it walks to the pickup, then to the drop-off. You get paid on delivery.
@@ -202,6 +202,33 @@ See `GAME_DESIGN.md` in the project files for the full design.
     Guards scare off wolves and bears.
   - **Difficulty** (Game menu): Easy, Normal or Hard robberies and animals, plus **Hardcore**
     (no pausing).
+- **Milestone 8, the railroad:**
+  - **The railroad** comes after 25 deliveries into Juniper Flats, Red Mesa and Fort Halloway.
+    The **Territorial Line** runs from Cedar Bend past Copper Springs, straight over the alkali
+    flats to Fort Halloway, then south and west through Red Mesa to Juniper Flats. Each town has a
+    **depot**. Trains leave both ends every two hours from 6 AM to 8 PM and take about 2.5 hours
+    end to end (with a short stop at each depot). Trains are drawn on the map.
+  - **Sending by rail:** select an order, then click the **depot in its town** instead of where it
+    goes. Your courier drops it at the depot, it rides the next train, and it waits at the far
+    depot (orders list, "Off the train") for any of your couriers to take it the last stretch.
+    Fee: 25% of the order's pay (freight 30%), paid at the depot. Telegrams, passengers and cash on
+    delivery don't go by train. Couriers in Automatic and Pickup area mode send letters, parcels and
+    strongboxes by train on their own when it's clearly quicker (turn it off at any depot).
+  - **Depot menu:** the next trains each way and when they reach each depot, the timetable, what's
+    waiting there, your orders on the trains, and the **company mail car** ($1,500: halves rail fees,
+    and every train carries a car in your colours). Depots also post express orders of their own.
+  - **Rival companies:** Halloway Express (Fort Halloway, Copper Springs), Mesa Freight & Mail (Red
+    Mesa, Juniper Flats) and Pioneer Post Co. (Cedar Bend, Red Mesa) arrive with the railroad. Orders
+    left waiting 2+ minutes in their towns may be taken by them, and they bid on contract offers.
+    Each office has a strength: it drops when you deliver into its town, have good reputation or a
+    branch there, and slowly recovers otherwise.
+  - **Buying out a rival:** an office under strength 35 is struggling and can be bought (Company
+    menu, **Rivals** tab, $400 + $20 per point of strength). The town's reputation goes up, and if
+    you have no branch there, their office becomes your branch. Buy all of a rival's offices and
+    they close for good. Rival offices show under the town names on the territory map.
+  - **The newspaper** (N or the Paper button): The Frontier Gazette comes out every morning with
+    headlines about your company, the rivals, robberies, posses, territory events, the railroad
+    timetable and the weather. The last week of issues is kept.
 - **Saving:** the **Game** button (top bar) saves, loads or starts a new game.
   **Ctrl+S** saves. The game autosaves every 3 in-game minutes and when you quit.
   When there's a save, the game asks at start-up whether to continue.
@@ -210,9 +237,10 @@ See `GAME_DESIGN.md` in the project files for the full design.
 
 ### Testing shortcuts (only when run from the Godot editor)
 
-- **F6**: unlock everything: the whole territory, a bank account with $6,000 and $1,000 cash,
+- **F6**: unlock everything: the whole territory and the railroad, a bank account with $6,000 and $1,000 cash,
   10 of each material, 6 skill points, and every plot and old building (unbuilt). It also
   finishes any building work in progress, so press it again after you start building.
+- **F5**: print the newspaper now and open it
 - **F11**: fog on or off
 - **F3**: change the weather to the next kind
 - **F4**: start a random territory event
@@ -242,14 +270,19 @@ See `GAME_DESIGN.md` in the project files for the full design.
 | `scripts/dangers.gd` | Moves the weather and seasons on, runs territory events, brings posses back |
 | `scripts/wildlife.gd` | Wild animals, and the danger marks on the map (gang country, hideouts, floods) |
 | `scripts/weather_fx.gd` | Rain, snow and dust drawn over the map |
+| `scripts/rail_data.gd` | Milestone 8 data: the track, depots, timetable, rail fees, rivals and the newspaper |
+| `scripts/railroad.gd` | The railroad: draws the track and trains, works out the timetable, carries orders between depots |
+| `scripts/rivals.gd` | Rival mail companies: their offices, taking orders and contracts, buyouts |
+| `scripts/newspaper.gd` | Puts together the morning paper from the day's news |
+| `scripts/newspaper_menu.gd` | The newspaper window, with the last week of issues |
 | `scripts/game_menu.gd` | Save, load, new game, and the "welcome back" screen |
 | `scripts/map_camera.gd` | Drag to pan, wheel to zoom, town and outskirts views, click detection |
 | `scripts/hud.gd` | Minimal UI: money, speed, orders list, couriers bar, hints, letters |
 | `scripts/modal_panel.gd` | Shared base for the pop-up menus (they scroll and stay on screen) |
 | `scripts/company_data.gd` | Milestone 6 data: colours, traits, skills, recipes, reputation, buildings, branches |
-| `scripts/company_menu.gd` | The Company menu: name and colours, reputation, property, branches, ledger, skills |
+| `scripts/company_menu.gd` | The Company menu: name and colours, reputation, property, branches, rivals, ledger, skills |
 | `scripts/courier_menu.gd` | Courier settings: mode, route, pickup area, letting go |
-| `scripts/building_menu.gd` | The menu that opens when you click a building (bag shop, Bank, Sheriff, Doctor, Telegraph Office...) |
+| `scripts/building_menu.gd` | The menu that opens when you click a building (bag shop, Bank, Sheriff, Doctor, Telegraph Office, railroad depots...) |
 | `scripts/interior_portrait.gd` | Placeholder pixel-art pictures of building interiors |
 
 ## Notes
