@@ -7,7 +7,6 @@ signal deliveries_changed(total: int)
 signal parcels_unlocked
 signal outskirts_unlocked
 signal gear_changed  ## Bag or hand cart bought or switched.
-signal free_bag_earned
 signal player_modes_changed
 signal springs_unlocked  ## The second town, Copper Springs, opens up.
 signal wagon_changed  ## Wagon bought or converted.
@@ -343,7 +342,7 @@ func total_deliveries() -> int:
 
 ## Cash coming in. Anything over MAX_CASH goes to the bank if you have an
 ## account, and is lost if you don't. Returns the amount that didn't fit.
-func add_money(amount: int, category := "Deliveries") -> int:
+func add_money(amount: int, category := "Deliveries", record := true) -> int:
 	var lost := 0
 	var received := amount
 	if amount > 0 and money + amount > MAX_CASH:
@@ -355,7 +354,7 @@ func add_money(amount: int, category := "Deliveries") -> int:
 		else:
 			lost = over
 	money += amount
-	if received - lost > 0:
+	if record and received - lost > 0:
 		record_income(category, received - lost)
 	money_changed.emit(money)
 	return lost
@@ -1361,10 +1360,6 @@ func finish_posse(key: String) -> int:
 
 # Guards.
 
-func escort_count() -> int:
-	return escorts.size()
-
-
 func guard_wages() -> int:
 	var w := escorts.size() * int(DangerData.ESCORT.wage)
 	if has_shotgun:
@@ -1453,10 +1448,6 @@ func festival_town() -> String:
 		if e.kind == "festival":
 			return e.town
 	return ""
-
-
-func lanterns_price() -> int:
-	return DangerData.LANTERNS_PRICE
 
 
 func buy_lanterns() -> bool:

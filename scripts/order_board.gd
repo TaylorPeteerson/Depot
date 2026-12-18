@@ -122,17 +122,24 @@ func _process(delta: float) -> void:
 			if o.deadline > 0.0:
 				o.deadline += delta
 		return
-	# Telegrams nobody picked up in time are sent some other way.
-	var stale := orders.filter(func(o: Order) -> bool: return o.is_telegram() and o.time_left() <= 0.0)
+	# Telegrams nobody picked up in time are sent some other way. Rush parcels
+	# still waiting when time's up are just ordinary parcels now.
+	var stale: Array[Order] = []
+	var expired_rush := false
+	for o in orders:
+		if o.deadline <= 0.0 or o.time_left() > 0.0:
+			continue
+		if o.is_telegram():
+			stale.append(o)
+		elif o.special == "rush":
+			o.special = ""
+			o.deadline = 0.0
+			expired_rush = true
 	for o in stale:
 		remove_order(o)
 		order_gave_up.emit(o)
-	# Rush parcels still waiting when time's up are just ordinary parcels now.
-	for o in orders:
-		if o.special == "rush" and o.time_left() <= 0.0:
-			o.special = ""
-			o.deadline = 0.0
-			orders_changed.emit(orders)
+	if expired_rush:
+		orders_changed.emit(orders)
 	# Orders nobody takes for a long time are sent some other way (reputation drops).
 	_patience_timer += delta
 	if _patience_timer >= 5.0:

@@ -23,10 +23,15 @@ See `GAME_DESIGN.md` in the project files for the full design.
   queue several in a row.
 - **Click open ground** on the map to send the selected courier there. This comes first, even
   in the middle of a stop. They carry on with their deliveries afterwards.
-- **Night (8 PM to 6 AM):** deliveries stop. Couriers stand still wherever they are and pick up
-  where they left off at 6 AM. No new orders come in, waiting orders don't expire, rivals don't take
+- **Night (8 PM to 6 AM):** deliveries stop. Hired couriers head for the nearest hotel within about
+  45 tiles if the company can pay ($3 a room, plus $2 to stable and feed a horse or team; it also
+  heals them), or make camp out on open ground (walkers too). Your own courier stays put unless you
+  move it. Everyone picks up where they left off at 6 AM. No new orders come in, waiting orders don't expire, rivals don't take
   them, and contract and rush deadlines hold. You can still move couriers, make camp, go inside, or
   sleep at a hotel to skip to morning.
+- **Couriers' purses:** hired couriers keep the pay from their deliveries in their own purse
+  (shown in the Couriers menu). At 8 PM every purse goes into your strongbox (or the bank, if
+  it's full and you have an account). The ledger counts the pay when it's earned.
 - **Couriers menu** (K): everyone in the company on one page. Pick who rides which
   horse and who drives the wagon, set each courier's mode, and give each contract to
   a courier (its shipments then go straight to them).
@@ -90,7 +95,8 @@ See `GAME_DESIGN.md` in the project files for the full design.
   0.5% for the first 30 minutes after the outskirts open, then 3% and more with the
   wagon or valuable cargo out there; and a sure robbery comes within 30 minutes after
   an hour without one). They take half to all of the cash and cargo, and always at
-  least one piece worth $10 or more. Cash is only taken from your own courier.
+  least one piece worth $10 or more. Robbing your own courier takes cash from the strongbox;
+  robbing a hired courier only takes cash from their purse.
 - **Day and night:** a day lasts 12 minutes at 1x (clock at the top). From 8 PM to
   6 AM shops close: couriers wait at the door until morning, and menus won't open.
   Homes, farms, the ranch, the mine, hotels, saloons and the Telegraph Office stay open.

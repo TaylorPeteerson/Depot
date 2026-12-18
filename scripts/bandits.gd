@@ -129,7 +129,7 @@ func _pick_victim(victims: Array) -> Courier:
 	var total := 0.0
 	var weights: Array[float] = []
 	for c: Courier in victims:
-		var w := (10.0 + _value(c) + (50.0 if c.is_wagon else 0.0) + (GameState.money / 10.0 if c.is_player else 0.0)) * risk(c)
+		var w := (10.0 + _value(c) + (50.0 if c.is_wagon else 0.0) + (GameState.money if c.is_player else c.cash) / 10.0) * risk(c)
 		weights.append(w)
 		total += w
 	var roll := randf() * total
@@ -161,13 +161,20 @@ func rob(victim: Courier) -> void:
 	var cash_lost := 0
 	var cargo_lost := 0
 	var owed := 0  ## Cash on delivery money that has to be paid back to senders.
-	# Cash, from your own courier's strongbox.
+	# Cash: your own courier carries the strongbox, a hired one only its own
+	# purse of the day's takings.
 	if victim.is_player and GameState.money > 0:
 		var cash := ceili(GameState.money * share)
 		GameState.money -= cash
 		GameState.record_expense("Robbed", cash)
 		GameState.money_changed.emit(GameState.money)
 		lines.append("$%d in cash" % cash)
+		cash_lost = cash
+	elif not victim.is_player and victim.cash > 0:
+		var cash := ceili(victim.cash * share)
+		victim.cash -= cash
+		GameState.record_expense("Robbed", cash)
+		lines.append("$%d from %s's purse" % [cash, victim.courier_name])
 		cash_lost = cash
 	# Cargo: each piece is taken with that share, and always one worth $10+.
 	var taken: Array[Order] = []

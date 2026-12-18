@@ -56,7 +56,10 @@ func _courier_block(main: Node, c: Courier) -> void:
 		close())
 	head.add_child(settings)
 	_content.add_child(head)
-	add_note(c.status_text()).modulate = Color(1, 1, 1, 0.7)
+	var note := c.status_text()
+	if not c.is_player:
+		note += "\nPurse: $%d from today's deliveries (goes to your strongbox at 8 PM)." % c.cash
+	add_note(note).modulate = Color(1, 1, 1, 0.7)
 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)

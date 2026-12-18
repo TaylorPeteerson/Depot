@@ -80,12 +80,17 @@ func _ready() -> void:
 	show_speed(1.0)
 
 
+var _clock_night: Variant = null  ## Last night/day colour set on the clock.
+
 func _process(_delta: float) -> void:
 	# Hints fade out after a few real-time seconds, even when paused.
 	var remaining := (_hint_until_ms - Time.get_ticks_msec()) / 1000.0
 	_hint_label.modulate.a = clampf(remaining, 0.0, 1.0)
 	_clock_label.text = GameState.clock_text()
-	_clock_label.add_theme_color_override("font_color", Color("9cb4e8") if GameState.is_night() else Color("f4ead2"))
+	var night := GameState.is_night()
+	if night != _clock_night:
+		_clock_night = night
+		_clock_label.add_theme_color_override("font_color", Color("9cb4e8") if night else Color("f4ead2"))
 
 
 # --- Orders -------------------------------------------------------------------
@@ -199,10 +204,6 @@ func show_letter(title: String, body: String) -> void:
 	_letters.append([title, body])
 	if _letter == null:
 		_show_next_letter()
-
-
-func letter_open() -> bool:
-	return _letter != null
 
 
 func _show_next_letter() -> void:
