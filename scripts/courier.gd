@@ -51,6 +51,11 @@ const WAGON_LOAD_PENALTY_MULT := 0.15
 const CAMP_TIME := 20.0
 ## A horse this hungry crawls along slower than walking.
 const STARVING_HORSE_FACTOR := 0.8
+## Hired couriers take a hotel room for the night if one is this close (tiles),
+## and make camp otherwise.
+const HOTEL_REACH := 45.0
+const HOTEL_ROOM := 3
+const HOTEL_STABLING := 2
 
 
 class Stop:
@@ -60,6 +65,8 @@ class Stop:
 	var visit := false  ## The player wants to go inside here.
 	var camp := false  ## Make camp here to rest and feed the horse.
 	var spot := false  ## Just go here (you clicked the map).
+	var night := false  ## Where it sleeps tonight: a hotel (building) or a camp.
+	var paid := false  ## The hotel room is paid for.
 	var camp_pos := Vector2.ZERO  ## Where to go, for a camp or a spot.
 
 	func _init(b: TownBuilding) -> void:
@@ -72,6 +79,10 @@ class Stop:
 		if spot:
 			return "spot you picked"
 		return "camp" if camp else building.name
+
+
+	func is_hotel() -> bool:
+		return night and not camp
 
 
 @export var town_map: TownMap
@@ -113,6 +124,8 @@ var _step := 0.0  # For the walking bob animation.
 var _facing := 1.0  # 1 facing right, -1 facing left (for the horse).
 var _waiting_for_open := false  # Arrived at night at a closed building.
 var _resting := false  ## Night: deliveries wait until morning.
+var _shelter_day := -1  ## The day its shelter was planned (one plan a night).
+var cash := 0  ## Hired couriers keep their takings until the end of the day.
 ## Milestone 7: dangers.
 var injury := 0.0  ## 0 (healthy) to 1 (badly hurt). Slows the courier; heals over time or at the Doctor.
 var _stun := 0.0  ## Seconds left stuck (up a tree, thrown from the saddle...).
@@ -308,7 +321,7 @@ func visit(building: TownBuilding) -> void:
 		_emit_status()
 		return
 	for s in stops:
-		if s.building == building:
+		if s.building == building and not s.night:
 			s.visit = true
 			_emit_status()
 			return
@@ -323,7 +336,7 @@ func visit(building: TownBuilding) -> void:
 func _stop_for(building: TownBuilding, from_index: int) -> int:
 	# The stop being handed over right now can't take new drops after it.
 	for i in range(from_index, stops.size()):
-		if stops[i].building == building:
+		if stops[i].building == building and not stops[i].night:
 			return i
 	stops.append(Stop.new(building))
 	return stops.size() - 1
@@ -357,6 +370,14 @@ func status_text() -> String:
 			return "%s: at the %s, next departure %s  (%s)" % [courier_name, route[0].name, next_departure_text(), bag]
 		return "%s: looking for work (%s)  (%s)" % [courier_name, MODE_NAMES[mode].to_lower(), bag]
 	var where := stops[0].place_name()
+	if stops[0].night:
+		if _dwell >= 0.0:
+			if stops[0].camp:
+				return "%s: camped for the night, back to work at 6 AM  (%s)" % [courier_name, bag]
+			return "%s: sleeping at the %s, back to work at 6 AM  (%s)" % [courier_name, where, bag]
+		if stops[0].camp:
+			return "%s: heading out to make camp for the night  (%s)" % [courier_name, bag]
+		return "%s: heading to the %s for the night  (%s)" % [courier_name, where, bag]
 	if stops[0].camp:
 		if _dwell >= 0.0:
 			return "%s: camped, resting the horse  (%s)" % [courier_name, bag]
@@ -613,12 +634,18 @@ func _process(delta: float) -> void:
 			_emit_status()
 		queue_redraw()
 		return
-	# Night: couriers stop working orders until 6 AM. Walking somewhere you
-	# clicked, going inside, and making camp still happen.
-	if GameState.is_night() and _rests_now():
+	# Night: couriers stop working orders until 6 AM. Hired couriers find a
+	# hotel or make camp. Walking somewhere you clicked, going inside, and
+	# making camp still happen.
+	if GameState.is_night():
 		for o in assigned:
 			if o.deadline > 0.0:
 				o.deadline += delta  # The clock on rush parcels stops too.
+		if not is_player and _shelter_day != GameState.day and (stops.is_empty() and _dwell < 0.0 or _rests_now()):
+			_plan_shelter()
+	elif _shelter_day >= 0:
+		_end_night()
+	if GameState.is_night() and _rests_now():
 		if not _resting:
 			_resting = true
 			_emit_status()
@@ -635,7 +662,10 @@ func _process(delta: float) -> void:
 	if _dwell >= 0.0:
 		_dwell += delta
 		var dwell := DWELL_TIME * (CompanyData.TRAIT_DWELL_CHATTY if trait_key == "chatty" else 1.0)
-		if _dwell >= (CAMP_TIME if stops[0].camp else dwell):
+		if stops[0].night:
+			if not GameState.is_night():
+				_finish_stop()
+		elif _dwell >= (CAMP_TIME if stops[0].camp else dwell):
 			_finish_stop()
 		return
 	if stops.is_empty():
@@ -650,7 +680,9 @@ func _process(delta: float) -> void:
 		if stops[0].spot:
 			_finish_stop()
 			return
-		if not stops[0].camp and not GameState.is_open(stops[0].building.name):
+		if stops[0].night:
+			_arrive_for_night()
+		elif not stops[0].camp and not GameState.is_open(stops[0].building.name):
 			_waiting_for_open = true
 		else:
 			_dwell = 0.0
@@ -678,7 +710,7 @@ func _rests_now() -> bool:
 	if stops.is_empty():
 		return mode != Mode.MANUAL  # Don't go looking for work.
 	var s := stops[0]
-	if s.spot or s.camp:
+	if s.spot or s.camp or s.night:
 		return false
 	return not s.visit  # Going inside somewhere you clicked still happens.
 
@@ -829,6 +861,9 @@ func _finish_stop() -> void:
 	var stop: Stop = stops.pop_front()
 	if stop.spot:
 		pass
+	elif stop.night:
+		if rides_horse() and stop.camp:
+			GameState.feed_horse(horse, true)
 	elif stop.camp:
 		if rides_horse():
 			var had_feed := GameState.feed > 0
@@ -843,7 +878,7 @@ func _finish_stop() -> void:
 	for o in stop.pickups:
 		carried.append(o)
 		picked_up.emit(o)
-	if _on_run and stop.building and not stop.camp and not stop.spot:
+	if _on_run and stop.building and not stop.camp and not stop.spot and not stop.night:
 		if stops.is_empty():
 			_on_run = false  # Back where the line starts.
 		elif mode == Mode.SCHEDULE:
@@ -1107,6 +1142,7 @@ func to_dict() -> Dictionary:
 		"orders": assigned.map(func(o: Order) -> Dictionary: return o.to_dict()),
 		"carried": carried_ids,
 		"injury": injury,
+		"cash": cash,
 	}
 
 
@@ -1116,6 +1152,7 @@ func apply_dict(d: Dictionary) -> void:
 	trait_key = d.get("trait", trait_key)
 	branch = d.get("branch", "")
 	injury = float(d.get("injury", 0.0))
+	cash = int(d.get("cash", 0))
 	is_wagon = d.get("is_wagon", false) and GameState.has_wagon
 	horse = int(d.get("horse", -1))
 	if horse >= GameState.horses.size() or is_wagon:
@@ -1204,6 +1241,91 @@ func move_to(pos: Vector2) -> void:
 
 func is_camping() -> bool:
 	return not stops.is_empty() and stops[0].camp and _dwell >= 0.0
+
+
+## Bedded down at a hotel or camp for the night.
+func is_sheltered() -> bool:
+	return not stops.is_empty() and stops[0].night and _dwell >= 0.0
+
+
+# --- Night shelter (hired couriers) -------------------------------------------
+
+## Picks tonight's bed: the nearest hotel within reach if the company can pay
+## for the room, otherwise a camp nearby. Orders carry on in the morning.
+func _plan_shelter() -> void:
+	_shelter_day = GameState.day
+	var stop: Stop = null
+	var hotel := _nearest_hotel()
+	if hotel and GameState.can_afford(lodging_price()):
+		stop = Stop.new(hotel)
+	else:
+		var spot := town_map.find_camp_spot(position)
+		if spot == Vector2.INF:
+			return  # Nowhere good: it rests where it stands.
+		stop = Stop.new(null)
+		stop.camp = true
+		stop.camp_pos = spot
+	stop.night = true
+	_waiting_for_open = false
+	stops.insert(0, stop)
+	_walk_to_next_stop()
+	_emit_status()
+
+
+## Room for the courier, plus stabling and feed for its horse or team.
+func lodging_price() -> int:
+	return HOTEL_ROOM + (HOTEL_STABLING if rides_horse() or is_wagon else 0)
+
+
+func _nearest_hotel() -> TownBuilding:
+	var best: TownBuilding = null
+	var best_d := HOTEL_REACH * TownMap.TILE
+	for t in town_map.known_towns():
+		var b := town_map.find_building(t.hotel)
+		if b == null or not town_map.is_unlocked(b):
+			continue
+		var d := position.distance_to(b.door_world())
+		if d <= best_d:
+			best_d = d
+			best = b
+	return best
+
+
+func _arrive_for_night() -> void:
+	var stop := stops[0]
+	if stop.is_hotel() and not stop.paid:
+		stop.paid = GameState.spend_money(lodging_price(), "Lodging")
+		if stop.paid:
+			if rides_horse():
+				GameState.horses[horse].hunger = 0.0
+				GameState.gear_changed.emit()
+			injury = maxf(0.0, injury - 0.5)
+		else:
+			# Couldn't pay after all: out to camp instead.
+			var spot := town_map.find_camp_spot(position)
+			if spot != Vector2.INF:
+				stop.building = null
+				stop.camp = true
+				stop.camp_pos = spot
+				_walk_to_next_stop()
+				_emit_status()
+				return
+	_dwell = 0.0
+	_emit_status()
+	queue_redraw()
+
+
+## Morning: drop any bed it never reached (you slept through to dawn, say).
+func _end_night() -> void:
+	_shelter_day = -1
+	if is_sheltered():
+		return  # _process finishes it as a normal stop.
+	var before := stops.size()
+	stops = stops.filter(func(st: Stop) -> bool: return not st.night)
+	if stops.size() != before:
+		_dwell = -1.0
+		_walk_to_next_stop()
+		_emit_status()
 
 
 ## Takes an order out of the bag for good (bandits!).

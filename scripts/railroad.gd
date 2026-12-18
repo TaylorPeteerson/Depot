@@ -21,11 +21,18 @@ var _runs: Array = [[], []]
 var _trip_time := 0.0
 var _smoke := 0.0
 var _check := 0.0
+var _track: Node2D  ## The track, drawn behind the trains and only redrawn on zoom.
+var _track_scale := -1.0
 
 
 func _ready() -> void:
 	add_to_group("railroad")
 	_build_track()
+	_track = Node2D.new()
+	_track.name = "Track"
+	_track.show_behind_parent = true
+	add_child(_track)
+	_track.draw.connect(_draw_track)
 	GameState.railroad_unlocked.connect(queue_redraw)
 	GameState.company_changed.connect(queue_redraw)
 
@@ -249,14 +256,12 @@ func consign(order: Order) -> String:
 		GameState.abs_time_text(train.arrive), fee]
 
 
-## Orders riding trains right now.
-func in_transit() -> Array:
-	return GameState.rail_shipments
-
-
 func _process(delta: float) -> void:
 	if not GameState.has_railroad:
 		return
+	if _scale() != _track_scale:
+		_track_scale = _scale()
+		_track.queue_redraw()
 	_smoke += delta
 	queue_redraw()
 	_check += delta
@@ -289,7 +294,6 @@ func _draw() -> void:
 	if not GameState.has_railroad:
 		return
 	var view := _view_rect()
-	_draw_track(view)
 	var now := GameState.abs_seconds()
 	var first_day := floori(now / GameState.DAY_LENGTH) - 1
 	for dd in 3:
@@ -331,7 +335,9 @@ func _scale() -> float:
 	return 1.0 / minf(town_map._view_zoom, 1.0)
 
 
-func _draw_track(view: Rect2) -> void:
+func _draw_track() -> void:
+	if not GameState.has_railroad:
+		return
 	var tie := Color("5a4030")
 	var rail := Color("9a9a9a")
 	var w := _scale()
@@ -339,8 +345,6 @@ func _draw_track(view: Rect2) -> void:
 	for i in range(1, _points.size()):
 		var a := _points[i - 1]
 		var b := _points[i]
-		if not view.intersects(Rect2(a, Vector2.ZERO).expand(b).grow(8)):
-			continue
 		var dir := (b - a).normalized()
 		var side := Vector2(-dir.y, dir.x)
 		var length := a.distance_to(b)
@@ -351,11 +355,11 @@ func _draw_track(view: Rect2) -> void:
 			var t := town_map.terrain_at(tile)
 			if t == TownMap.Terrain.WATER or t == TownMap.Terrain.FORD:
 				# A trestle bridge over the creek.
-				draw_line(p - side * 9.0 * w, p + side * 9.0 * w, Color("6e5234"), 5.0 * w)
-			draw_line(p - side * 6.0 * w, p + side * 6.0 * w, tie, 3.0 * w)
+				_track.draw_line(p - side * 9.0 * w, p + side * 9.0 * w, Color("6e5234"), 5.0 * w)
+			_track.draw_line(p - side * 6.0 * w, p + side * 6.0 * w, tie, 3.0 * w)
 			s += step
-		draw_line(a - side * 3.5 * w, b - side * 3.5 * w, rail, 1.5 * w)
-		draw_line(a + side * 3.5 * w, b + side * 3.5 * w, rail, 1.5 * w)
+		_track.draw_line(a - side * 3.5 * w, b - side * 3.5 * w, rail, 1.5 * w)
+		_track.draw_line(a + side * 3.5 * w, b + side * 3.5 * w, rail, 1.5 * w)
 
 
 func _draw_train(dir: int, e: float, view: Rect2) -> void:

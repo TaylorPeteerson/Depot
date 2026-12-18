@@ -218,7 +218,6 @@ const SNAKE_CHANCE := 0.004
 const SNAKE_GROUND := [TownMap.Terrain.ROUGH, TownMap.Terrain.SAND, TownMap.Terrain.PASS]
 ## Seconds lost to each scare.
 const SCARE_WOLVES_FOOT := 12.0  ## Climbs a tree until they lose interest.
-const SCARE_WOLVES_HORSE := 0.0  ## The horse outruns them, but it costs feed.
 const WOLVES_HORSE_HUNGER := 0.15
 const SCARE_BEAR := 15.0
 const SCARE_SNAKE := 8.0  ## Thrown from the saddle.

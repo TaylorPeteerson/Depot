@@ -50,6 +50,7 @@ var _candidates_day := -1
 var _way_fed := {}
 var _way_timer := 0.0
 var _was_night := false
+var _last_mouse := Vector2.INF
 var _hungry_warned := {}  ## Couriers already told their horse is very hungry.
 
 
@@ -142,13 +143,16 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	town_map.set_hovered(town_map.building_at(get_global_mouse_position()))
+	var mouse := get_global_mouse_position()
+	if mouse != _last_mouse:
+		_last_mouse = mouse  # Only look for the building under it when it moves.
+		town_map.set_hovered(town_map.building_at(mouse))
 	_pay_wages(delta)
 	night.color = Color.WHITE.lerp(NIGHT_TINT, GameState.darkness())
 	if GameState.is_night() != _was_night:
 		_was_night = GameState.is_night()
 		if _was_night:
-			hud.show_hint("Night falls: deliveries stop until 6 AM. You can still move couriers, camp, or sleep at a hotel to skip ahead.")
+			hud.show_hint("Night falls: deliveries stop until 6 AM. Hired couriers take a hotel room or make camp. You can still move couriers, camp, or sleep at a hotel to skip ahead." + _collect_purses())
 		else:
 			hud.show_hint("Morning: back to work.")
 	# Telegram countdowns and horse hunger tick in the UI once a second.
@@ -464,14 +468,6 @@ func horse_rider(index: int) -> Courier:
 	return null
 
 
-## A horse nobody is riding, or -1.
-func free_horse() -> int:
-	for i in GameState.horses.size():
-		if horse_rider(i) == null:
-			return i
-	return -1
-
-
 ## Why `c` can't switch to this gear, or "". gear is "wagon", "horse" or "" (on foot).
 func mount_problem(c: Courier, gear: String, horse_index := -1) -> String:
 	if gear == "wagon":
@@ -510,8 +506,10 @@ func set_mount(c: Courier, gear: String, horse_index := -1) -> bool:
 
 
 func fire_courier(c: Courier) -> void:
-	if c.is_player or c.is_busy():
+	if c.is_player or not c.assigned.is_empty():
 		return
+	if c.cash > 0:
+		_bank_purse(c)
 	couriers.erase(c)
 	GameState.hired_count -= 1
 	if selected_courier == c:
@@ -793,8 +791,8 @@ func _on_delivered(order: Order, courier: Courier = null) -> void:
 		return
 	if order.is_payment():
 		var fee := DangerData.COD_FEE_BASE + roundi(order.cod_amount * DangerData.COD_FEE_SHARE)
-		GameState.add_money(fee, "Cash on delivery")
-		hud.show_hint("Handed $%d back to the %s. Collection fee: +$%d." % [order.cod_amount, order.destination, fee])
+		var where := _take_pay(fee, "Cash on delivery", courier)
+		hud.show_hint("Handed $%d back to the %s. Collection fee: +$%d%s." % [order.cod_amount, order.destination, fee, where])
 		return
 	var pay := order.pay
 	var note := ""
@@ -839,7 +837,11 @@ func _on_delivered(order: Order, courier: Courier = null) -> void:
 		if extra > 0:
 			pay += extra
 			note += " Sharp eye: +$%d." % extra
-	var lost := GameState.add_money(pay, _income_category(order))
+	var lost := 0
+	if courier and not courier.is_player:
+		note += _take_pay(pay, _income_category(order), courier)
+	else:
+		lost = GameState.add_money(pay, _income_category(order))
 	if lost > 0:
 		note += " Your strongbox is full ($%d cash): $%d was turned away. A bank account would take it." % [GameState.MAX_CASH, lost]
 	GameState.record_delivery(order)
@@ -849,6 +851,40 @@ func _on_delivered(order: Order, courier: Courier = null) -> void:
 	note += _collect_materials(order, from, dest)
 	hud.show_hint("Delivered to the %s. +$%d.%s" % [order.destination, pay, note])
 	contract_board.on_delivered(order)
+
+
+## Hired couriers keep the pay in their own purse until the end of the day.
+## Your own courier's pay goes straight to the strongbox. Returns a note.
+func _take_pay(amount: int, category: String, courier: Courier) -> String:
+	if courier == null or courier.is_player:
+		GameState.add_money(amount, category)
+		return ""
+	courier.cash += amount
+	GameState.record_income(category, amount)
+	return " (in %s's purse)" % courier.courier_name
+
+
+## End of the day: every hired courier's takings go into the strongbox.
+func _collect_purses() -> String:
+	var total := 0
+	var lost := 0
+	for c in couriers:
+		if c.cash > 0:
+			total += c.cash
+			lost += _bank_purse(c)
+	if total == 0:
+		return ""
+	var text := " Your couriers brought $%d of today's takings to the strongbox." % total
+	if lost > 0:
+		text += " It was full, so $%d was turned away. A bank account would take it." % lost
+	return text
+
+
+func _bank_purse(c: Courier) -> int:
+	var amount := c.cash
+	c.cash = 0
+	c.status_changed.emit(c)
+	return GameState.add_money(amount, "Deliveries", false)
 
 
 func _income_category(order: Order) -> String:

@@ -216,6 +216,7 @@ var _view_zoom := 2.0  ## Camera zoom, so labels stay readable when zoomed out.
 var _was_night := false
 var fog: MapFog
 var _overlay: Node2D  ## Drawn above the fog: town names, road plans.
+var _marks: Node2D  ## Hover and order highlights, redrawn on their own so the map isn't.
 ## A road being planned: waypoints in tiles, plus the tile under the mouse.
 var road_points: Array[Vector2i] = []
 var road_hover := Vector2i(-1, -1)
@@ -247,6 +248,10 @@ func _ready() -> void:
 	_setup_pathfinding()
 	_make_stamps()
 	_bake_visible_chunks()
+	_marks = Node2D.new()
+	_marks.name = "Marks"
+	add_child(_marks)
+	_marks.draw.connect(_draw_marks)
 	fog = MapFog.new()
 	fog.name = "Fog"
 	fog.town_map = self
@@ -265,9 +270,9 @@ func _on_area_opened() -> void:
 
 
 func _process(delta: float) -> void:
-	_pulse += delta
-	if highlighted or hovered:
-		queue_redraw()
+	if highlighted:
+		_pulse += delta
+		_marks.queue_redraw()  # The pulsing outline.
 	if GameState.is_night() != _was_night:
 		_was_night = GameState.is_night()
 		queue_redraw()  # Lights on, lights off.
@@ -279,6 +284,8 @@ func set_view_zoom(z: float) -> void:
 	if not is_equal_approx(z, _view_zoom):
 		_view_zoom = z
 		queue_redraw()
+		if _marks:
+			_marks.queue_redraw()
 		if _overlay:
 			_overlay.queue_redraw()
 
@@ -298,10 +305,6 @@ func world_size() -> Vector2:
 ## The town, in world pixels.
 func town_rect() -> Rect2:
 	return Rect2(TOWN_ORIGIN * TILE, TOWN_SIZE * TILE)
-
-
-func springs_rect() -> Rect2:
-	return Rect2(SPRINGS_ORIGIN * TILE, SPRINGS_SIZE * TILE)
 
 
 ## Every town as a dictionary: name, origin, size, pop, post, store, hotel, unlock.
@@ -400,11 +403,6 @@ func terrain_at(tile: Vector2i) -> Terrain:
 	if not _in_bounds(tile):
 		return Terrain.ROUGH
 	return _terrain[tile.y * MAP_SIZE.x + tile.x] as Terrain
-
-
-func speed_factor_at(pos: Vector2, wagon := false) -> float:
-	var t := terrain_at(world_to_tile(pos))
-	return wagon_factor(t) if wagon else SPEED_FACTOR[t]
 
 
 ## How fast the wagon goes on this ground, with the gear the company has.
@@ -523,13 +521,13 @@ func find_camp_spot(from: Vector2) -> Vector2:
 func set_hovered(b: TownBuilding) -> void:
 	if b != hovered:
 		hovered = b
-		queue_redraw()
+		_marks.queue_redraw()
 
 
 func set_highlighted(destination: TownBuilding, pickup: TownBuilding = null) -> void:
 	highlighted = destination
 	pickup_highlighted = pickup
-	queue_redraw()
+	_marks.queue_redraw()
 
 
 # --- Map setup --------------------------------------------------------------
@@ -1059,14 +1057,20 @@ func _draw() -> void:
 		var fs := roundi(8.0 / minf(_view_zoom, 1.0))
 		var w := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		draw_string(_font, p + Vector2(-w / 2.0, fs * 0.375), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+
+
+## The building under the mouse and the selected order's pickup and drop-off.
+func _draw_marks() -> void:
+	var far := _view_zoom < 0.9
+	var line := maxf(2.0, 1.5 / _view_zoom)
 	if pickup_highlighted:
-		draw_rect(pickup_highlighted.world_rect().grow(2), Color(0.55, 0.8, 1.0, 0.9), false, line)
+		_marks.draw_rect(pickup_highlighted.world_rect().grow(2), Color(0.55, 0.8, 1.0, 0.9), false, line)
 	if highlighted:
 		var a := 0.5 + 0.5 * sin(_pulse * 6.0)
 		var grow := 2.0 if not far else 6.0
-		draw_rect(highlighted.world_rect().grow(grow), Color(1, 0.85, 0.2, 0.6 + 0.4 * a), false, line)
+		_marks.draw_rect(highlighted.world_rect().grow(grow), Color(1, 0.85, 0.2, 0.6 + 0.4 * a), false, line)
 	if hovered:
-		draw_rect(hovered.world_rect().grow(1), Color.WHITE, false, 1.0 if not far else line)
+		_marks.draw_rect(hovered.world_rect().grow(1), Color.WHITE, false, 1.0 if not far else line)
 
 
 func _draw_building(b: TownBuilding, far: bool) -> void:

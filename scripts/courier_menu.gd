@@ -39,7 +39,10 @@ func _on_courier_changed(_c: Courier) -> void:
 
 func refresh() -> void:
 	super.refresh()
-	add_note("%s\nCarrying: %s (%d/%d %s)" % [courier.status_text(), courier.gear_name(), courier.used_space(), courier.capacity(), courier.unit()])
+	var note := "%s\nCarrying: %s (%d/%d %s)" % [courier.status_text(), courier.gear_name(), courier.used_space(), courier.capacity(), courier.unit()]
+	if not courier.is_player:
+		note += "\nPurse: $%d from today's deliveries. It goes to your strongbox at 8 PM." % courier.cash
+	add_note(note)
 
 	add_heading("How this courier works")
 	var locked := courier.is_player and not GameState.player_modes_unlocked
@@ -118,7 +121,7 @@ func refresh() -> void:
 
 	if not courier.is_player:
 		_content.add_child(HSeparator.new())
-		var busy := courier.is_busy()
+		var busy := not courier.assigned.is_empty()
 		add_action("Let this courier go. No more wages.", "Let go", not busy, func() -> void:
 			fire_requested.emit(courier)
 			close(), "Wait until their deliveries are done." if busy else "")
