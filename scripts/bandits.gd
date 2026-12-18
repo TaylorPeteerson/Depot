@@ -152,6 +152,7 @@ func rob(victim: Courier) -> void:
 		var guard := "shotgun rider" if victim.is_wagon and GameState.has_shotgun else "escort"
 		get_tree().call_group("hud", "show_letter", "Hold-up foiled!",
 			"%s tried to hold %s up out on the trail, but your %s fired a few shots and they scattered. Nothing was taken." % [gang_label, who, guard])
+		GameState.add_news("%s try to rob a %s courier, but a %s drives them off." % [gang_label, GameState.company_name, guard], 6)
 		return
 	var diff := GameState.difficulty_info()
 	var share := randf_range(float(diff.min_share), float(diff.max_share))
@@ -206,6 +207,8 @@ func rob(victim: Courier) -> void:
 		victim.hurt(randf_range(0.3, 0.6))
 		body += "\n\n%s got roughed up and will be slow until healed. The Doctor in %s can patch them up." % [
 			"You" if victim.is_player else victim.courier_name, TownMap.HOME_NAME]
+	GameState.add_news("Hold-up on the trail! %s rob %s of %s%s." % [gang_label, "a " + GameState.company_name + " courier" if not victim.is_player else GameState.company_name + "'s own boss",
+		"$%d in cash and goods" % loss if loss > 0 else "nothing at all", ", and the courier is hurt" if victim.injury > 0.25 else ""], 8 if loss >= 50 else 6)
 	GameState.robbery_reports.append({"gang": gang, "loss": loss, "who": victim.courier_name, "day": GameState.day})
 	GameState.dangers_changed.emit()
 	if gang != "" and not GameState.known_gangs.has(gang):

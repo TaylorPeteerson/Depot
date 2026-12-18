@@ -27,13 +27,13 @@ var courier: Courier  ## Your own courier, whose gear can be changed here.
 
 
 static func has_menu(b: TownBuilding) -> bool:
-	return b != null and MENU_BUILDINGS.has(b.name)
+	return b != null and (MENU_BUILDINGS.has(b.name) or b.station)
 
 
 func _init(p_building: TownBuilding, p_courier: Courier) -> void:
 	building = p_building
 	courier = p_courier
-	if building.name in ["Bank", "Blacksmith", "Stable", "General Store", "Post Office", "Sheriff", "Telegraph Office"]:
+	if building.name in ["Bank", "Blacksmith", "Stable", "General Store", "Post Office", "Sheriff", "Telegraph Office"] or building.station:
 		scroll_size = Vector2(480, 440)
 
 
@@ -46,7 +46,9 @@ func _ready() -> void:
 	GameState.reputation_changed.connect(_on_state_changed)
 	GameState.dangers_changed.connect(_on_state_changed)
 	GameState.weather_changed.connect(_on_state_changed)
-	var row := build_frame(building.name, MENU_BUILDINGS[building.name])
+	GameState.railroad_changed.connect(_on_state_changed)
+	var blurb: String = MENU_BUILDINGS.get(building.name, "Steam, coal smoke and the click of the telegraph. The %s's depot." % RailData.RAILROAD_NAME)
+	var row := build_frame(building.name, blurb)
 	var frame := PanelContainer.new()
 	var frame_style := StyleBoxFlat.new()
 	frame_style.bg_color = Color("3b2a1e")
@@ -73,7 +75,9 @@ func refresh() -> void:
 		"Doctor": _doctor()
 		"Telegraph Office": _telegraph()
 		_:
-			if building.name.contains("Hotel"):
+			if building.station:
+				_depot()
+			elif building.name.contains("Hotel"):
 				_hotel()
 
 
@@ -596,3 +600,77 @@ static func hunger_text(hunger: float) -> String:
 	if hunger < 0.75:
 		return "hungry"
 	return "starving, slow" if hunger >= 0.95 else "very hungry"
+
+
+# --- Railroad depots (Milestone 8) ---------------------------------------------------
+
+func _depot() -> void:
+	var main := game()
+	var rail: Railroad = main.railroad
+	var here := rail.station_index(building.name)
+	add_heading("Next trains from here")
+	for dir in 2:
+		if rail.is_last_stop(here, dir):
+			continue
+		var list := rail.departures_from(here, dir, 3)
+		var times: Array = list.map(func(t: Dictionary) -> String: return GameState.abs_time_text(float(t.depart)))
+		var l := add_note("%s:  %s" % [rail.direction_name(dir).capitalize(), ",  ".join(times)])
+		l.add_theme_color_override("font_color", Color("e8d8b0"))
+		if not list.is_empty():
+			var calls: Array[String] = []
+			var after := false
+			for row: Array in rail.timetable(dir):
+				if after:
+					var t := rail.next_train(here, rail.station_index(row[0]), GameState.abs_seconds())
+					calls.append("%s %s" % [str(row[0]).replace(" Depot", ""), GameState.abs_time_text(float(t.arrive), false)])
+				if row[0] == building.name:
+					after = true
+			_dim_note("   The next one reaches " + ", ".join(calls) + ".")
+	add_note("Trains leave both ends of the line at %s. The whole run takes about %d hours." % [
+		", ".join(RailData.DEPARTURES.map(func(h: int) -> String: return Newspaper._hour_text(h))), ceili(rail.trip_hours())]).modulate = Color(1, 1, 1, 0.7)
+
+	add_heading("Sending by rail")
+	_dim_note("Select an order, then click the depot in its town instead of where it's going. Your courier drops it here, it rides the next train, and it waits at the far depot for one of your couriers. Fee: %d%% of what the order pays%s, paid when it's handed over. Telegrams, passengers and cash on delivery don't go by train." % [
+		roundi(RailData.FEE_SHARE * (RailData.MAIL_CAR_FEE_MULT if GameState.has_mail_car else 1.0) * 100.0), " (freight a little more)"])
+	var auto_text := "Couriers working on their own (Automatic and Pickup area modes) send letters, parcels and strongboxes by train when the trip is long."
+	add_action(auto_text + (" On." if GameState.rail_auto else " Off."), "Turn off" if GameState.rail_auto else "Turn on", true, func() -> void:
+		GameState.rail_auto = not GameState.rail_auto
+		GameState.railroad_changed.emit())
+
+	var waiting := (main.order_board.orders as Array).filter(func(o: Order) -> bool: return o.pickup == building.name)
+	add_heading("Waiting here  (%d)" % waiting.size())
+	if waiting.is_empty():
+		_dim_note("Nothing waiting at this depot.")
+	for o: Order in waiting:
+		add_note("%s for the %s  ·  $%d" % [o.cargo_name(), o.destination, o.pay])
+
+	add_heading("Your orders on the trains  (%d)" % GameState.rail_shipments.size())
+	if GameState.rail_shipments.is_empty():
+		_dim_note("Nothing on the trains right now.")
+	for sh: Dictionary in GameState.rail_shipments:
+		var od: Dictionary = sh.order
+		var what: String = Order.SIZE_NAMES[int(od.size)]
+		var state := "leaves the %s %s" % [sh.from, GameState.abs_time_text(float(sh.depart))] if float(sh.depart) > GameState.abs_seconds() else "on its way"
+		add_note("%s for the %s: %s, at the %s %s." % [what, od.destination, state, sh.to, GameState.abs_time_text(float(sh.arrive))])
+
+	add_heading("Company mail car")
+	var car_text := "Your own mail car on every train, painted in the company colours. Rail fees are halved."
+	if GameState.has_mail_car:
+		add_action(car_text, "Owned", false, Callable())
+	else:
+		add_action(car_text, "Buy $%d" % RailData.MAIL_CAR_PRICE, GameState.can_afford(RailData.MAIL_CAR_PRICE), func() -> void:
+			if GameState.buy_mail_car():
+				get_tree().call_group("hud", "show_hint", "Your mail car is coupled to every train on the line."))
+	var rivals: Rivals = main.rivals
+	var town := main.town_map.town_of(building) as String
+	if town == "":
+		town = TownMap.HOME_NAME
+	var here_rivals := rivals.offices_in(town)
+	if not here_rivals.is_empty():
+		add_heading("The competition in %s" % town)
+		for r: Array in here_rivals:
+			_dim_note("%s has an office here (%s)." % [RailData.rival_name(r[0]), Rivals.strength_word(r[1])])
+
+
+func _dim_note(text: String) -> void:
+	add_note(text).modulate = Color(1, 1, 1, 0.7)

@@ -11,6 +11,7 @@ var outskirts := false  ## Out of town: a farm, the ranch, the mine...
 var springs := false  ## In the second town, Copper Springs.
 var territory := false  ## In one of the towns further out (Milestone 5).
 var town_name := ""  ## For territory towns: which one.
+var station := false  ## A railroad depot (Milestone 8).
 var blurb := ""  ## A line about the place, shown when you click it.
 
 

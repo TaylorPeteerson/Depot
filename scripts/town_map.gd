@@ -235,6 +235,7 @@ func _ready() -> void:
 	GameState.company_changed.connect(queue_redraw)
 	GameState.reputation_changed.connect(func() -> void: if _overlay: _overlay.queue_redraw())
 	GameState.branches_changed.connect(func() -> void: if _overlay: _overlay.queue_redraw())
+	GameState.rivals_changed.connect(func() -> void: if _overlay: _overlay.queue_redraw())
 	GameState.wagon_changed.connect(refresh_wagon_gear)
 	GameState.springs_unlocked.connect(_on_area_opened)
 	GameState.outskirts_unlocked.connect(_on_area_opened)
@@ -362,6 +363,8 @@ func town_of(b: TownBuilding) -> String:
 func is_unlocked(b: TownBuilding) -> bool:
 	if b == null:
 		return false
+	if b.station and not GameState.has_railroad:
+		return false
 	if b.territory:
 		return GameState.has_territory
 	if b.springs:
@@ -416,6 +419,8 @@ func wagon_factor(t: Terrain) -> float:
 func building_at(pos: Vector2) -> TownBuilding:
 	for b in buildings:
 		if b.world_rect().has_point(pos):
+			if b.station and not GameState.has_railroad:
+				return null  # Not built yet.
 			return b
 	return null
 
@@ -434,17 +439,17 @@ func delivery_buildings() -> Array[TownBuilding]:
 
 ## Buildings in the starting town.
 func town_buildings() -> Array[TownBuilding]:
-	return buildings.filter(func(b: TownBuilding) -> bool: return not b.outskirts and not b.springs and not b.territory)
+	return buildings.filter(func(b: TownBuilding) -> bool: return not b.outskirts and not b.springs and not b.territory and not b.station)
 
 
 ## Buildings in one of the territory towns.
 func buildings_in(town_name: String) -> Array[TownBuilding]:
-	return buildings.filter(func(b: TownBuilding) -> bool: return town_of(b) == town_name)
+	return buildings.filter(func(b: TownBuilding) -> bool: return town_of(b) == town_name and not b.station)
 
 
 ## Buildings in Copper Springs.
 func springs_buildings() -> Array[TownBuilding]:
-	return buildings.filter(func(b: TownBuilding) -> bool: return b.springs)
+	return buildings.filter(func(b: TownBuilding) -> bool: return b.springs and not b.station)
 
 
 ## Farms, the ranch, the mine and so on, outside town.
@@ -736,6 +741,18 @@ func _create_buildings() -> void:
 			b.territory = true
 			b.town_name = t.name
 			b.blurb = "In %s." % t.name
+	# Railroad depots (Milestone 8). They stand from the start but only open
+	# (and only show) once the railroad comes.
+	for st in RailData.STATIONS:
+		var b := _add_building(st.name, st.rect, st.door, RailData.STATION_COLOR)
+		b.station = true
+		match str(st.town):
+			HOME_NAME: pass
+			SPRINGS_NAME: b.springs = true
+			_:
+				b.territory = true
+				b.town_name = st.town
+		b.blurb = "The %s depot of the %s." % [st.town, RailData.RAILROAD_NAME]
 
 
 func _setup_pathfinding() -> void:
@@ -1053,6 +1070,8 @@ func _draw() -> void:
 
 
 func _draw_building(b: TownBuilding, far: bool) -> void:
+	if b.station and not GameState.has_railroad:
+		return
 	var r := b.world_rect()
 	# Shadow, walls, roof, door.
 	draw_rect(Rect2(r.position + Vector2(2, 2), r.size), Color(0, 0, 0, 0.25))
@@ -1079,10 +1098,17 @@ func _draw_building(b: TownBuilding, far: bool) -> void:
 		draw_rect(Rect2(c - Vector2(6, 4), Vector2(12, 8)), Color("efe4c4"))
 		draw_line(c - Vector2(6, 4), c, Color("8a7a5a"), 1.0)
 		draw_line(c + Vector2(6, -4), c, Color("8a7a5a"), 1.0)
+	if b.station:
+		# A platform roof along the front, and a station clock.
+		draw_rect(Rect2(r.position + Vector2(-3, 0), Vector2(r.size.x + 6, 4)), Color("4a3222"))
+		var c := r.get_center() + Vector2(0, -1)
+		draw_circle(c, 3.5, Color("efe4c4"))
+		draw_line(c, c + Vector2(0, -2.5), Color("3a2a1a"), 1.0)
+		draw_line(c, c + Vector2(2, 0), Color("3a2a1a"), 1.0)
 	# Name label above the building. Zoomed out, only places out of town are named.
 	if not far:
 		_draw_label(b.name, Vector2(r.get_center().x, r.position.y - 3), 8)
-	elif b.outskirts:
+	elif b.outskirts or b.station:
 		_draw_label(b.name, Vector2(r.get_center().x, r.position.y - 4), roundi(13.0 / _view_zoom))
 
 
@@ -1213,6 +1239,12 @@ func _draw_overlay() -> void:
 			var info := "pop. %d  ·  %s reputation" % [population(t), GameState.rep_tier_name(t.name).to_lower()]
 			if GameState.has_branch(t.name):
 				info += "  ·  branch"
+			var rivals: Array[String] = []
+			for key in GameState.rivals:
+				if (GameState.rivals[key].offices as Dictionary).has(t.name):
+					rivals.append(RailData.rival_name(key))
+			if not rivals.is_empty():
+				_draw_label_on(_overlay, "rival: " + ", ".join(rivals), at + Vector2(0, pop_size * 2.3), pop_size, Color("e8a890"))
 			_draw_label_on(_overlay, info, at + Vector2(0, pop_size * 1.2), pop_size, Color("e8d8b0"))
 	if road_points.is_empty():
 		return

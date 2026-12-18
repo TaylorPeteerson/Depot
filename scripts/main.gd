@@ -22,6 +22,9 @@ var bandits: Bandits
 var dangers: Dangers  ## Weather, seasons, territory events, posses.
 var wildlife: Wildlife
 var weather_fx: WeatherFX
+var railroad: Railroad  ## Milestone 8: track, trains and orders sent by rail.
+var rivals: Rivals
+var newspaper: Newspaper
 var night: CanvasModulate  ## Tints the map darker at night.
 var _ui_timer := 0.0
 var _autosave_timer := 0.0
@@ -66,6 +69,20 @@ func _ready() -> void:
 	dangers.name = "Dangers"
 	dangers.main = self
 	add_child(dangers)
+	railroad = Railroad.new()
+	railroad.name = "Railroad"
+	railroad.main = self
+	railroad.town_map = town_map
+	town_map.add_child(railroad)
+	town_map.move_child(railroad, town_map.fog.get_index())  # Under the fog.
+	rivals = Rivals.new()
+	rivals.name = "Rivals"
+	rivals.main = self
+	add_child(rivals)
+	newspaper = Newspaper.new()
+	newspaper.name = "Newspaper"
+	newspaper.main = self
+	add_child(newspaper)
 	var fx_layer := CanvasLayer.new()
 	fx_layer.name = "WeatherLayer"
 	add_child(fx_layer)
@@ -101,6 +118,8 @@ func _ready() -> void:
 	hud.camp_requested.connect(func() -> void: camp(selected_courier))
 	order_board.order_gave_up.connect(_on_order_gave_up)
 	GameState.wagon_changed.connect(_on_wagon_changed)
+	GameState.railroad_unlocked.connect(_on_railroad_unlocked)
+	hud.paper_requested.connect(open_newspaper)
 
 	player_courier.order_board = order_board
 	_add_courier(player_courier)
@@ -194,6 +213,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_2: _set_speed(2.0)
 		KEY_3: _set_speed(4.0)
 		KEY_O: hud.toggle_orders()
+		KEY_N: open_newspaper()
 		KEY_M, KEY_TAB: camera.toggle_view()
 		KEY_ENTER, KEY_KP_ENTER:
 			if _road_mode:
@@ -220,6 +240,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				GameState.unlock_outskirts()
 				GameState.unlock_springs()
 				GameState.unlock_territory()
+				GameState.unlock_railroad()
 				if not GameState.has_bank_account:
 					GameState.has_bank_account = true
 				GameState.bank_balance += 6000
@@ -235,6 +256,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				GameState.finish_all_construction()
 				GameState.property_changed.emit()
 				hud.show_hint("Testing: everything unlocked, $7,000, 10 of each material, 6 skill points, all land. Press F6 again to finish any building work.")
+		KEY_F5:
+			if OS.is_debug_build():
+				newspaper.publish()  # Testing: print the paper now.
+				open_newspaper()
 		KEY_F4:
 			if OS.is_debug_build():
 				var k := dangers.start_event()
@@ -565,6 +590,14 @@ func _on_map_clicked(world_pos: Vector2) -> void:
 		return
 	var order := selected_order
 	var c := selected_courier
+	if building.station and building.name != order.destination and building.name != order.pickup:
+		# Milestone 8: click a depot to send the order by train.
+		var why := railroad.rail_problem(order, building)
+		if why != "":
+			hud.show_hint("That can't go by train: %s." % why)
+		elif give_order_by_rail(c, order) and Input.is_key_pressed(KEY_SHIFT):
+			hud.toggle_orders(true)
+		return
 	if building.name != order.destination:
 		hud.show_hint("That %s goes to the %s." % [order.cargo_name().to_lower(), order.destination])
 		return
@@ -614,6 +647,24 @@ func give_order(c: Courier, order: Order, quiet := false) -> bool:
 		_select_order(null)
 	if not quiet:
 		hud.show_hint("%s will pick up at the %s and drop off at the %s." % [c.courier_name, order.pickup, order.destination])
+	return true
+
+
+## Gives an order to a courier to take to the depot, for the next train.
+func give_order_by_rail(c: Courier, order: Order) -> bool:
+	var why := c.why_cant_carry(order)
+	if why != "":
+		hud.show_hint("%s can't take that: %s." % [c.courier_name, why])
+		return false
+	if not c.can_take(order):
+		hud.show_hint("Not enough room (%d/%d %s used). Deliver something first." % [c.used_space(), c.capacity(), c.unit()])
+		return false
+	order_board.remove_order(order)
+	railroad.route_by_rail(c, order)
+	if selected_order == order:
+		_select_order(null)
+	hud.show_hint("%s will take it to the %s for the train to the %s (rail fee about $%d)." % [
+		c.courier_name, order.rail_from, order.rail_to, GameState.rail_fee(order)])
 	return true
 
 
@@ -729,6 +780,10 @@ func _show_overlays_for(c: Courier) -> void:
 # --- Payouts and letters --------------------------------------------------------
 
 func _on_delivered(order: Order, courier: Courier = null) -> void:
+	if order.rail_stage == 1:
+		# Milestone 8: handed over at the depot, not delivered yet.
+		hud.show_hint(railroad.consign(order))
+		return
 	if order.is_payment():
 		var fee := DangerData.COD_FEE_BASE + roundi(order.cod_amount * DangerData.COD_FEE_SHARE)
 		GameState.add_money(fee, "Cash on delivery")
@@ -764,7 +819,7 @@ func _on_delivered(order: Order, courier: Courier = null) -> void:
 		note = " The fancy coach earned $%d extra." % (fancy - pay)
 		pay = fancy
 	var dest := town_map.find_building(order.destination)
-	var from := town_map.find_building(order.pickup)
+	var from := town_map.find_building(order.first_pickup())
 	var town := town_map.town_of(dest) if dest else ""
 	if town != "":
 		GameState.town_deliveries[town] = int(GameState.town_deliveries.get(town, 0)) + 1
@@ -919,6 +974,32 @@ func near_way_station(pos: Vector2) -> bool:
 	return false
 
 
+func open_newspaper() -> void:
+	for m in get_tree().get_nodes_in_group("menus"):
+		if m is NewspaperMenu:
+			m.close()
+			return
+	hud.add_child(NewspaperMenu.new())
+
+
+func _on_railroad_unlocked() -> void:
+	town_map.queue_redraw()
+	hud.show_letter(
+		"A letter from the %s" % RailData.RAILROAD_NAME,
+		"Dear Sir or Madam,\n\nThe rails have reached the territory. The %s now runs from %s past Copper Springs, "
+		% [RailData.LINE_NAME, TownMap.HOME_NAME]
+		+ "straight across the alkali flats to Fort Halloway, then south and west through Red Mesa to Juniper Flats. "
+		+ "Trains leave each end of the line every two hours from 6 AM to 8 PM.\n\n"
+		+ "Your company may send mail, parcels, freight and strongboxes by train. Select an order, then click the depot "
+		+ "in its town instead of where it's going: your courier drops it at the depot, it rides the next train, and it "
+		+ "waits at the far depot for one of your couriers to take it the last stretch. The fee is a quarter of what the "
+		+ "order pays. Couriers working on their own will use the train for long trips (you can turn that off at any depot).\n\n"
+		+ "Fair warning: the railroad brings competition. Rival mail companies are opening offices along the line. "
+		+ "Orders left waiting too long in their towns may go to them. Beat them, and their offices may come up for sale "
+		+ "(Company menu, Rivals).\n\n"
+		+ "Respectfully,\nThe Superintendent, %s" % RailData.RAILROAD_NAME)
+
+
 func open_contracts() -> void:
 	hud.add_child(ContractsMenu.new(contract_board))
 
@@ -1041,6 +1122,7 @@ func _build_road() -> void:
 		hud.show_hint("That road costs $%d. You don't have enough." % plan.cost)
 		return
 	town_map.build_road(plan)
+	GameState.add_news("%s builds %d tiles of new road across the territory." % [GameState.company_name, plan.new_tiles], 3)
 	for c in couriers:
 		if c.is_busy():
 			c.set_mount(c.mount(), c.horse)  # Re-plan their paths over the new road.

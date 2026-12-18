@@ -30,9 +30,36 @@ func _draw() -> void:
 		"Doctor": _doctor()
 		"Telegraph Office": _telegraph()
 		_:
-			if building_name.contains("Hotel"):
+			if building_name.contains("Depot"):
+				_depot()
+			elif building_name.contains("Hotel"):
 				_hotel()
 	draw_set_transform(Vector2.ZERO)
+
+
+## A railroad depot: the ticket window, the timetable board, a bench and mail sacks.
+func _depot() -> void:
+	_px(4, 10, 22, 30, Color("5a3a22"))  # ticket office wall
+	_px(8, 16, 14, 10, Color("2a2018"))  # ticket window
+	_px(9, 17, 12, 8, Color("d8c890"))
+	_px(14, 17, 1, 8, Color("2a2018"))
+	_px(4, 26, 22, 3, Color("6b4a2b"))  # counter
+	_px(30, 6, 14, 18, Color("2a2a2a"))  # timetable board
+	for y in range(9, 22, 3):
+		_px(32, y, 10, 1, Color("e8dcb8"))
+	_px(36, 2, 4, 4, Color("efe4c4"))  # clock
+	_px(37, 3, 1, 2, Color("2a2018"))
+	_px(30, 34, 20, 3, Color("8a6a44"))  # bench
+	_px(31, 37, 2, 6, Color("5a3a22"))
+	_px(47, 37, 2, 6, Color("5a3a22"))
+	_px(52, 34, 8, 9, Color("c8b88a"))  # mail sacks
+	_px(54, 30, 6, 6, Color("b8a87a"))
+	_px(55, 31, 3, 1, Color("6b5a40"))
+	_px(46, 8, 14, 12, Color("3b2a1e"))  # the window shows a train
+	_px(47, 9, 12, 10, Color("9cc4d8"))
+	_px(48, 14, 10, 4, Color("2e2e34"))
+	_px(49, 12, 2, 2, Color("1a1a1a"))
+	_px(55, 13, 3, 5, Color("8a2a22"))
 
 
 ## The Sheriff's office: a desk, wanted posters and the cell.

@@ -5,7 +5,7 @@ extends ModalPanel
 ## and your own courier's skill tree. Opens with the Company button or P
 ## (L opens the ledger).
 
-const TABS := ["Company", "Reputation", "Property", "Branches", "Ledger", "Skills"]
+const TABS := ["Company", "Reputation", "Property", "Branches", "Rivals", "Ledger", "Skills"]
 
 var tab := "Company"
 var _tab_buttons := {}
@@ -24,7 +24,7 @@ func _ready() -> void:
 	super._ready()
 	for sig in [GameState.reputation_changed, GameState.property_changed, GameState.skills_changed,
 			GameState.materials_changed, GameState.branches_changed, GameState.ledger_changed,
-			GameState.company_changed, GameState.bank_changed]:
+			GameState.company_changed, GameState.bank_changed, GameState.rivals_changed]:
 		sig.connect(_on_state_changed)
 	build_frame("Company", "Your company: its name and colours, how the towns see you, your land, branch offices, the books and your own courier's skills.")
 	var tabs := HBoxContainer.new()
@@ -73,6 +73,7 @@ func refresh() -> void:
 		"Reputation": _reputation()
 		"Property": _property()
 		"Branches": _branches()
+		"Rivals": _rivals()
 		"Ledger": _ledger()
 		"Skills": _skills()
 
@@ -261,6 +262,37 @@ func _branches() -> void:
 			var t: Dictionary = CompanyData.TRAITS[who.trait]
 			add_action("   Hire %s  ·  %s. %s" % [who.name, t.name, t.blurb], "Hire $%d" % GameState.HIRE_SIGNING_BONUS,
 				GameState.can_afford(GameState.HIRE_SIGNING_BONUS), func() -> void: main.hire_courier(i, town))
+
+
+# --- Rivals (Milestone 8) -------------------------------------------------------------
+
+func _rivals() -> void:
+	if not GameState.has_railroad:
+		_dim(add_note("No one else carries the mail out here. Yet. Competition will follow the railroad into the territory."))
+		return
+	_dim(add_note("Rival mail companies keep offices in a few towns. Orders left waiting too long there may go to them, and they bid on contract offers. Deliver a lot in their towns and keep your reputation up there, and their offices weaken. A struggling office can be bought out: the town warms to you, and if you have no branch there, theirs becomes yours."))
+	var rivals: Rivals = game().rivals
+	for key in RailData.RIVALS:
+		if not GameState.rivals.has(key):
+			continue
+		var r: Dictionary = GameState.rivals[key]
+		add_heading(RailData.rival_name(key))
+		if not rivals.is_active(key):
+			_dim(add_note("Out of business. You bought every office they had (%s)." % ", ".join(r.bought)), 0.6)
+			continue
+		_dim(add_note("%s  Orders taken from under your nose: %d. Contracts won: %d." % [RailData.RIVALS[key].blurb, int(r.taken), int(r.contracts)]), 0.75)
+		var offices: Dictionary = r.offices
+		for town in offices:
+			var strength := float(offices[town])
+			var text := "   %s office: strength %d (%s)." % [town, roundi(strength), Rivals.strength_word(strength)]
+			if rivals.can_buy(key, town):
+				var price := rivals.buyout_price(key, town)
+				add_action(text, "Buy out $%d" % price, GameState.can_afford(price), func() -> void:
+					var msg := rivals.buy_out(key, town)
+					if msg != "":
+						get_tree().call_group("hud", "show_letter", "Bought out!", msg))
+			else:
+				add_action(text, "Not for sale", false, Callable(), "Only struggling offices (strength under %d) can be bought. Deliver more in %s and keep your reputation up." % [roundi(RailData.RIVAL_STRUGGLING), town])
 
 
 # --- Ledger -----------------------------------------------------------------------

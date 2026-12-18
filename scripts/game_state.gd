@@ -22,6 +22,10 @@ signal branches_changed
 signal ledger_changed
 signal weather_changed  ## Milestone 7: the weather or the season turned.
 signal dangers_changed  ## Guards, insurance, gangs, difficulty.
+signal railroad_unlocked  ## Milestone 8: the railroad reaches the territory.
+signal railroad_changed  ## Mail car bought, shipments sent or arrived, settings.
+signal rivals_changed  ## Rival offices grew, shrank or were bought out.
+signal paper_published  ## A new morning newspaper.
 
 const STARTING_MONEY := 0
 const MAIL_DELIVERIES_TO_UNLOCK_PARCELS := 12
@@ -242,6 +246,21 @@ var insured_until: float = -1.0  ## abs_hours() the insurance policy runs to.
 
 ## Filled in just before the scene reloads to load a save. Main reads it.
 var pending_load: Dictionary = {}
+# Milestone 8: the railroad, rivals and the newspaper.
+var has_railroad := false
+var rail_auto := true  ## Couriers working on their own send long trips by train.
+var has_mail_car := false
+## Orders riding the trains: {order: Order dict, to: depot, depart: s, arrive: s, from: depot}.
+var rail_shipments: Array = []
+var rail_sent := 0  ## Orders sent by rail, all told.
+## Rival key -> {"offices": {town: strength}, "taken": int, "contracts": int,
+## "bought": [towns], "seen": {town: deliveries counted}, "warned": [towns]}.
+var rivals: Dictionary = {}
+var news: Array = []  ## {day, text, weight}: things that happened, for the paper.
+var papers: Array = []  ## Back issues, newest last.
+var last_paper_day := 0
+var day_deliveries: Dictionary = {}  ## str(day) -> deliveries made that day.
+
 ## True once the game has shown its start screen, so a reload doesn't show it again.
 var started := false
 
@@ -490,7 +509,10 @@ func record_delivery(order: Order) -> void:
 		mail_delivered += 1
 	if order.out_of_town:
 		out_of_town_delivered += 1
+	day_deliveries[str(day)] = int(day_deliveries.get(str(day), 0)) + 1
 	deliveries_changed.emit(total_deliveries())
+	if has_territory and not has_railroad and territory_deliveries() >= RailData.UNLOCK_DELIVERIES:
+		unlock_railroad()
 	if has_outskirts and not has_springs and out_of_town_delivered >= OUT_OF_TOWN_TO_UNLOCK_SPRINGS:
 		unlock_springs()
 	if has_springs and not has_territory and out_of_town_delivered >= OUT_OF_TOWN_TO_UNLOCK_TERRITORY:
@@ -526,6 +548,7 @@ func unlock_springs() -> void:
 	if has_springs:
 		return
 	has_springs = true
+	add_news("%s now carries the mail to Copper Springs." % company_name, 8)
 	springs_unlocked.emit()
 
 
@@ -533,7 +556,76 @@ func unlock_territory() -> void:
 	if has_territory:
 		return
 	has_territory = true
+	add_news("%s wins the mail charter for the whole territory!" % company_name, 9)
 	territory_unlocked.emit()
+
+
+## Deliveries into Juniper Flats, Red Mesa and Fort Halloway, all told.
+func territory_deliveries() -> int:
+	var n := 0
+	for t in RailData.UNLOCK_TOWNS:
+		n += int(town_deliveries.get(t, 0))
+	return n
+
+
+func unlock_railroad() -> void:
+	if has_railroad:
+		return
+	has_railroad = true
+	if rivals.is_empty():
+		for key in RailData.RIVALS:
+			var offices: Dictionary = RailData.RIVALS[key].offices.duplicate()
+			var seen := {}
+			for t in offices:
+				seen[t] = int(town_deliveries.get(t, 0))
+			rivals[key] = {"offices": offices, "taken": 0, "contracts": 0, "bought": [], "seen": seen, "warned": []}
+	add_news("The %s opens! Trains now run the %s from %s to Juniper Flats, and rival mail companies follow the rails into the territory." % [
+		RailData.RAILROAD_NAME, RailData.LINE_NAME, TownMap.HOME_NAME], 10)
+	railroad_unlocked.emit()
+
+
+## Seconds since the game began (day 1, midnight). Trains run on this clock.
+func abs_seconds() -> float:
+	return (day - 1) * DAY_LENGTH + clock
+
+
+## "Day 3, 2:40 PM" for a time on the abs_seconds() clock.
+func abs_time_text(t: float, with_day := true) -> String:
+	var d := floori(t / DAY_LENGTH) + 1
+	var h := fposmod(t, DAY_LENGTH) / DAY_LENGTH * 24.0
+	var hh := int(h)
+	var mm := int((h - hh) * 60.0) / 10 * 10
+	var h12 := hh % 12
+	if h12 == 0:
+		h12 = 12
+	var text := "%d:%02d %s" % [h12, mm, "AM" if hh < 12 else "PM"]
+	if with_day and d != day:
+		text = ("tomorrow " if d == day + 1 else "day %d, " % d) + text
+	return text
+
+
+## Something for the morning paper. Higher weight = bigger story.
+func add_news(text: String, weight := 5) -> void:
+	news.append({"day": day, "text": text, "weight": weight})
+	while news.size() > RailData.NEWS_KEPT:
+		news.pop_front()
+
+
+## The rail fee for sending an order by train.
+func rail_fee(order: Order) -> int:
+	var share := RailData.FREIGHT_FEE_SHARE if order.is_freight() else RailData.FEE_SHARE
+	if has_mail_car:
+		share *= RailData.MAIL_CAR_FEE_MULT
+	return maxi(RailData.MIN_FEE, roundi(order.pay * share))
+
+
+func buy_mail_car() -> bool:
+	if has_mail_car or not spend_money(RailData.MAIL_CAR_PRICE, "Railroad"):
+		return false
+	has_mail_car = true
+	add_news("%s now runs its own mail car on every train of the %s, painted in the company colours." % [company_name, RailData.LINE_NAME], 6)
+	railroad_changed.emit()
+	return true
 
 
 func unlock_player_modes() -> bool:
@@ -1058,6 +1150,7 @@ func open_branch(town: String) -> bool:
 		return false
 	branches.append(town)
 	change_rep(town, CompanyData.REP_BRANCH_OPENED)
+	add_news("%s opens a branch office in %s." % [company_name, town], 6)
 	branches_changed.emit()
 	return true
 
@@ -1261,6 +1354,7 @@ func finish_posse(key: String) -> int:
 	gangs_caught[key] = play_time + DangerData.GANG_GONE_TIME
 	var bounty := int(DangerData.GANGS[key].bounty)
 	add_money(bounty, "Rewards")
+	add_news("Posse breaks up %s! The Sheriff pays a $%d bounty to %s." % [DangerData.gang_name(key), bounty, company_name], 9)
 	dangers_changed.emit()
 	return bounty
 
@@ -1389,7 +1483,8 @@ const _SAVED_VARS := ["money", "mail_delivered", "parcels_delivered", "freight_d
 	"loan_payment", "loan_timer", "clock", "day", "feed", "outskirts_open_time", "last_robbery_time",
 	"guaranteed_robbery_at", "has_territory", "has_brakes", "has_team",
 	"company_name", "company_color", "company_logo", "skill_xp", "bought_modes_with_cash",
-	"difficulty", "hardcore", "weather_period", "has_shotgun", "insured_until", "has_lanterns"]
+	"difficulty", "hardcore", "weather_period", "has_shotgun", "insured_until", "has_lanterns",
+	"has_railroad", "rail_auto", "has_mail_car", "rail_sent", "last_paper_day"]
 
 
 func to_dict() -> Dictionary:
@@ -1403,7 +1498,9 @@ func to_dict() -> Dictionary:
 		"weather_plan": weather_plan.duplicate(), "known_gangs": known_gangs.duplicate(), "patrols": patrols.duplicate(),
 		"robbery_reports": robbery_reports.duplicate(true), "gangs_caught": gangs_caught.duplicate(),
 		"hideouts_known": hideouts_known.duplicate(), "posses": posses.duplicate(), "events": events.duplicate(true),
-		"escorts": escorts.duplicate(), "report_counts": _report_counts.duplicate()}
+		"escorts": escorts.duplicate(), "report_counts": _report_counts.duplicate(),
+		"rail_shipments": rail_shipments.duplicate(true), "rivals": rivals.duplicate(true), "news": news.duplicate(true),
+		"papers": papers.duplicate(true), "day_deliveries": day_deliveries.duplicate()}
 	for v in _SAVED_VARS:
 		d[v] = get(v)
 	return d
@@ -1480,6 +1577,16 @@ func reset() -> void:
 	escorts = []
 	insured_until = -1.0
 	_report_counts = {}
+	has_railroad = false
+	rail_auto = true
+	has_mail_car = false
+	rail_shipments = []
+	rail_sent = 0
+	rivals = {}
+	news = []
+	papers = []
+	last_paper_day = 0
+	day_deliveries = {}
 	_apply_bag()
 
 
@@ -1530,6 +1637,23 @@ func apply_dict(d: Dictionary) -> void:
 	_report_counts = d.get("report_counts", {}).duplicate()
 	for k in _report_counts:
 		_report_counts[k] = int(_report_counts[k])
+	rail_shipments = d.get("rail_shipments", []).duplicate(true)
+	rivals = d.get("rivals", {}).duplicate(true)
+	for key in rivals:
+		var r: Dictionary = rivals[key]
+		r.taken = int(r.get("taken", 0))
+		r.contracts = int(r.get("contracts", 0))
+		for k in ["bought", "warned"]:
+			if not r.has(k):
+				r[k] = []
+		if not r.has("seen"):
+			r.seen = {}
+	news = d.get("news", []).duplicate(true)
+	for n in news:
+		n.day = int(n.day)
+		n.weight = int(n.weight)
+	papers = d.get("papers", []).duplicate(true)
+	day_deliveries = d.get("day_deliveries", {}).duplicate()
 	if not has_wagon:
 		has_shotgun = false
 	if has_outskirts and outskirts_open_time < 0.0:

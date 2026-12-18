@@ -401,7 +401,7 @@ func _claim_nearest(allowed: Callable) -> void:
 		return _building_dist(pickup, a.destination) < _building_dist(pickup, b.destination))
 	for o in same:
 		if can_take(o):
-			_claim(o)
+			_claim(o, true)
 
 
 ## Plans one lap of the drawn route, carrying any orders that start and end on it.
@@ -443,8 +443,13 @@ func _free_for_me(o: Order) -> bool:
 	return o.reserved_for == "" or o.reserved_for == courier_name
 
 
-func _claim(order: Order) -> void:
+func _claim(order: Order, allow_rail := false) -> void:
 	order_board.remove_order(order)
+	# Milestone 8: working on their own, couriers can send long trips by train.
+	var rail: Node = get_tree().get_first_node_in_group("railroad") if allow_rail else null
+	if rail and rail.should_auto_rail(order, self):
+		rail.route_by_rail(self, order)
+		return
 	assign(order, town_map.find_building(order.pickup), town_map.find_building(order.destination))
 
 
@@ -1095,7 +1100,7 @@ func apply_dict(d: Dictionary) -> void:
 	var carried_ids: Array = d.get("carried", [])
 	for od in d.get("orders", []):
 		var o := Order.from_dict(od)
-		var dest := town_map.find_building(o.destination)
+		var dest := town_map.find_building(o.drop_at())
 		if dest == null:
 			continue
 		if carried_ids.has(float(o.id)) or carried_ids.has(o.id):

@@ -50,6 +50,12 @@ var branch := ""  ## Posted by this town's branch office, or "".
 var special := ""
 var damage := 0.0  ## Fragile parcels: 0 (perfect) to 1 (ruined).
 var cod_amount := 0  ## Cash on delivery: what the customer pays at the door (or carries back).
+## Milestone 8: sent by rail. rail_stage 1 = on its way to the depot rail_from,
+## 2 = came off the train at rail_to and waits there for the last stretch.
+var rail_stage := 0
+var rail_from := ""
+var rail_to := ""
+var origin := ""  ## Where it was first picked up, once it has been on a train.
 
 
 func _init(p_id: int, p_pickup: String, p_destination: String, p_pay: int, p_size: Size = Size.LETTER) -> void:
@@ -67,6 +73,16 @@ func _init(p_id: int, p_pickup: String, p_destination: String, p_pay: int, p_siz
 		Size.VALUABLE: cargo = Cargo.VALUABLE
 		Size.PAYMENT: cargo = Cargo.PAYMENT
 		_: cargo = Cargo.PARCEL
+
+
+## Where the courier carrying it drops it off: the depot, on its way to a train.
+func drop_at() -> String:
+	return rail_from if rail_stage == 1 else destination
+
+
+## Where it first came from (for pay and reputation).
+func first_pickup() -> String:
+	return origin if origin != "" else pickup
 
 
 ## Letter spaces this order takes up.
@@ -158,6 +174,8 @@ func describe() -> String:
 		return "Strongbox: %s to %s" % [pickup, destination]
 	if special != "" and is_parcel():
 		return "%s %s: %s to %s" % [DangerData.SPECIAL_NAMES[special], cargo_name().to_lower(), pickup, destination]
+	if rail_stage == 2:
+		return "%s off the train: %s to %s" % [cargo_name(), pickup, destination]
 	if is_parcel() or is_freight() or size == Size.SACK:
 		return "%s: %s to %s" % [cargo_name(), pickup, destination]
 	if pickup != "Post Office":
@@ -169,7 +187,8 @@ func to_dict() -> Dictionary:
 	return {"id": id, "size": size, "pickup": pickup, "destination": destination, "pay": pay,
 		"out_of_town": out_of_town, "section": section, "contract_id": contract_id, "deadline": deadline,
 		"created": created, "branch": branch,
-		"special": special, "damage": damage, "cod_amount": cod_amount}
+		"special": special, "damage": damage, "cod_amount": cod_amount,
+		"rail_stage": rail_stage, "rail_from": rail_from, "rail_to": rail_to, "origin": origin}
 
 
 static func from_dict(d: Dictionary) -> Order:
@@ -183,4 +202,8 @@ static func from_dict(d: Dictionary) -> Order:
 	o.special = d.get("special", "")
 	o.damage = float(d.get("damage", 0.0))
 	o.cod_amount = int(d.get("cod_amount", 0))
+	o.rail_stage = int(d.get("rail_stage", 0))
+	o.rail_from = d.get("rail_from", "")
+	o.rail_to = d.get("rail_to", "")
+	o.origin = d.get("origin", "")
 	return o
