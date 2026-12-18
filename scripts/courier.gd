@@ -112,6 +112,7 @@ var _look_timer := 0.0
 var _step := 0.0  # For the walking bob animation.
 var _facing := 1.0  # 1 facing right, -1 facing left (for the horse).
 var _waiting_for_open := false  # Arrived at night at a closed building.
+var _resting := false  ## Night: deliveries wait until morning.
 ## Milestone 7: dangers.
 var injury := 0.0  ## 0 (healthy) to 1 (badly hurt). Slows the courier; heals over time or at the Doctor.
 var _stun := 0.0  ## Seconds left stuck (up a tree, thrown from the saddle...).
@@ -297,6 +298,15 @@ func assign(order: Order, pickup: TownBuilding, destination: TownBuilding) -> bo
 
 ## Walks to a building so the player can go inside. `visited` fires on arrival.
 func visit(building: TownBuilding) -> void:
+	if GameState.is_night() and _dwell < 0.0 and not stops.is_empty() and stops[0].building != building:
+		# At night deliveries wait, so going inside (a hotel, say) comes first.
+		var first := Stop.new(building)
+		first.visit = true
+		_waiting_for_open = false
+		stops.insert(0, first)
+		_walk_to_next_stop()
+		_emit_status()
+		return
 	for s in stops:
 		if s.building == building:
 			s.visit = true
@@ -336,6 +346,8 @@ func status_text() -> String:
 	var bag := "%d/%d %s" % [used_space(), capacity(), unit()]
 	if _stun > 0.0:
 		return "%s: %s (%d s)  (%s)" % [courier_name, _stun_reason, ceili(_stun), bag]
+	if _resting:
+		return "%s: resting for the night, back to work at 6 AM  (%s)" % [courier_name, bag]
 	if stops.is_empty():
 		if mode == Mode.MANUAL:
 			return "%s: waiting for orders  (%s)" % [courier_name, bag]
@@ -601,6 +613,19 @@ func _process(delta: float) -> void:
 			_emit_status()
 		queue_redraw()
 		return
+	# Night: couriers stop working orders until 6 AM. Walking somewhere you
+	# clicked, going inside, and making camp still happen.
+	if GameState.is_night() and _rests_now():
+		for o in assigned:
+			if o.deadline > 0.0:
+				o.deadline += delta  # The clock on rush parcels stops too.
+		if not _resting:
+			_resting = true
+			_emit_status()
+		return
+	if _resting:
+		_resting = false
+		_emit_status()
 	if _waiting_for_open:
 		if GameState.is_open(stops[0].building.name):
 			_waiting_for_open = false
@@ -644,6 +669,18 @@ func _process(delta: float) -> void:
 	if position.distance_to(target) < 0.01:
 		_path.remove_at(0)
 	queue_redraw()
+
+
+## True if this courier should stand still for the night right now.
+func _rests_now() -> bool:
+	if _dwell >= 0.0:
+		return false  # Finish what's being handed over (or the camp).
+	if stops.is_empty():
+		return mode != Mode.MANUAL  # Don't go looking for work.
+	var s := stops[0]
+	if s.spot or s.camp:
+		return false
+	return not s.visit  # Going inside somewhere you clicked still happens.
 
 
 func current_speed() -> float:
@@ -1156,10 +1193,12 @@ func move_to(pos: Vector2) -> void:
 	var stop := Stop.new(null)
 	stop.spot = true
 	stop.camp_pos = pos
-	var at := 1 if (_dwell >= 0.0 or _waiting_for_open) and not stops.is_empty() else 0
-	stops.insert(at, stop)
-	if at == 0:
-		_walk_to_next_stop()
+	# Your click comes first: stop handing over (or waiting for a door to
+	# open) and go now. The interrupted stop is picked up again afterwards.
+	_dwell = -1.0
+	_waiting_for_open = false
+	stops.insert(0, stop)
+	_walk_to_next_stop()
 	_start_if_idle()
 
 

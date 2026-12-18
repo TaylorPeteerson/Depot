@@ -21,8 +21,12 @@ See `GAME_DESIGN.md` in the project files for the full design.
   route: it walks to the pickup, then to the drop-off. You get paid on delivery.
   **Shift+click** an order to give it straight to the selected courier, so you can
   queue several in a row.
-- **Click open ground** on the map to send the selected courier there. They carry on
-  with their deliveries afterwards.
+- **Click open ground** on the map to send the selected courier there. This comes first, even
+  in the middle of a stop. They carry on with their deliveries afterwards.
+- **Night (8 PM to 6 AM):** deliveries stop. Couriers stand still wherever they are and pick up
+  where they left off at 6 AM. No new orders come in, waiting orders don't expire, rivals don't take
+  them, and contract and rush deadlines hold. You can still move couriers, make camp, go inside, or
+  sleep at a hotel to skip to morning.
 - **Couriers menu** (K): everyone in the company on one page. Pick who rides which
   horse and who drives the wagon, set each courier's mode, and give each contract to
   a courier (its shipments then go straight to them).

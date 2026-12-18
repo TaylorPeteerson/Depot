@@ -12,8 +12,8 @@ var _snatch_timer := 0.0
 
 
 func _process(delta: float) -> void:
-	if not GameState.has_railroad or GameState.rivals.is_empty():
-		return
+	if not GameState.has_railroad or GameState.rivals.is_empty() or GameState.is_night():
+		return  # Rivals close up for the night like everyone else.
 	_snatch_timer += delta
 	if _snatch_timer >= 5.0:
 		_snatch_timer = 0.0

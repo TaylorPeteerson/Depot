@@ -52,8 +52,8 @@ func active_contracts() -> Array[Contract]:
 
 
 func _process(delta: float) -> void:
-	if not GameState.has_outskirts:
-		return
+	if not GameState.has_outskirts or GameState.is_night():
+		return  # Contracts wait for morning like everything else.
 	_refresh_timer += delta
 	if _refresh_timer >= OFFER_REFRESH:
 		_refresh_timer = 0.0
