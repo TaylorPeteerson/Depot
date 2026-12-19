@@ -56,6 +56,10 @@ var rail_stage := 0
 var rail_from := ""
 var rail_to := ""
 var origin := ""  ## Where it was first picked up, once it has been on a train.
+## Milestone 9: which line it rides, "rail" or "river" (steamboats).
+var rail_line_key := ""
+## Milestone 9: "import" for goods off the ships at the port, else "".
+var tag := ""
 
 
 func _init(p_id: int, p_pickup: String, p_destination: String, p_pay: int, p_size: Size = Size.LETTER) -> void:
@@ -83,6 +87,11 @@ func drop_at() -> String:
 ## Where it first came from (for pay and reputation).
 func first_pickup() -> String:
 	return origin if origin != "" else pickup
+
+
+## "rail" or "river": the line it's riding (or going to ride).
+func rail_line() -> String:
+	return rail_line_key if rail_line_key != "" else "rail"
 
 
 ## Letter spaces this order takes up.
@@ -174,8 +183,10 @@ func describe() -> String:
 		return "Strongbox: %s to %s" % [pickup, destination]
 	if special != "" and is_parcel():
 		return "%s %s: %s to %s" % [DangerData.SPECIAL_NAMES[special], cargo_name().to_lower(), pickup, destination]
+	if tag == "import":
+		return "Imported %s: %s to %s" % [cargo_name().to_lower(), pickup, destination]
 	if rail_stage == 2:
-		return "%s off the train: %s to %s" % [cargo_name(), pickup, destination]
+		return "%s off the %s: %s to %s" % [cargo_name(), "train" if rail_line() == "rail" else "boat", pickup, destination]
 	if is_parcel() or is_freight() or size == Size.SACK:
 		return "%s: %s to %s" % [cargo_name(), pickup, destination]
 	if pickup != "Post Office":
@@ -188,7 +199,8 @@ func to_dict() -> Dictionary:
 		"out_of_town": out_of_town, "section": section, "contract_id": contract_id, "deadline": deadline,
 		"created": created, "branch": branch,
 		"special": special, "damage": damage, "cod_amount": cod_amount,
-		"rail_stage": rail_stage, "rail_from": rail_from, "rail_to": rail_to, "origin": origin}
+		"rail_stage": rail_stage, "rail_from": rail_from, "rail_to": rail_to, "origin": origin,
+		"rail_line": rail_line_key, "tag": tag}
 
 
 static func from_dict(d: Dictionary) -> Order:
@@ -206,4 +218,6 @@ static func from_dict(d: Dictionary) -> Order:
 	o.rail_from = d.get("rail_from", "")
 	o.rail_to = d.get("rail_to", "")
 	o.origin = d.get("origin", "")
+	o.rail_line_key = d.get("rail_line", "")
+	o.tag = d.get("tag", "")
 	return o

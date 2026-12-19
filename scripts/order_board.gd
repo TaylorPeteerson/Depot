@@ -35,6 +35,8 @@ const KIND_WEIGHTS := {
 	"territory": 1.3,
 	"valuable": 0.35,
 	"rail": RailData.RAIL_ORDER_WEIGHT,
+	"river": 0.8,
+	"wire": RiverData.WIRED_TELEGRAM_WEIGHT,
 }
 
 ## Base pay before the distance bonus.
@@ -97,7 +99,9 @@ const TELEGRAM_PAY_PER_TILE := 0.5
 const SECTION_BRANCHES := "Branch offices"
 const SECTION_VALUABLES := "Strongboxes  (horse or cargo wagon)"
 const SECTION_RAIL := "Off the train  (depots)"
-const SECTIONS := [SECTION_TELEGRAM, SECTION_VALUABLES, SECTION_CONTRACT, SECTION_RAIL, SECTION_LETTERS, SECTION_PARCELS, SECTION_AWAY, SECTION_SPRINGS, SECTION_TERRITORY, SECTION_WAGON, SECTION_BRANCHES]
+const SECTION_RIVER := "Off the boat  (landings)"
+const SECTION_GOV := "Government mail"
+const SECTIONS := [SECTION_TELEGRAM, SECTION_GOV, SECTION_VALUABLES, SECTION_CONTRACT, RiverData.SECTION_IMPORTS, SECTION_RAIL, SECTION_RIVER, SECTION_LETTERS, SECTION_PARCELS, SECTION_AWAY, SECTION_SPRINGS, SECTION_TERRITORY, SECTION_WAGON, SECTION_BRANCHES]
 
 var orders: Array[Order] = []
 var _next_id := 1
@@ -145,7 +149,7 @@ func _process(delta: float) -> void:
 	if _patience_timer >= 5.0:
 		_patience_timer = 0.0
 		var old := orders.filter(func(o: Order) -> bool:
-			return o.contract_id == 0 and not o.is_telegram() and GameState.play_time - o.created > CompanyData.ORDER_PATIENCE)
+			return o.contract_id == 0 and not o.is_telegram() and GameState.play_time - o.created > patience(o))
 		for o in old:
 			remove_order(o)
 			order_gave_up.emit(o)
@@ -160,6 +164,17 @@ func _process(delta: float) -> void:
 		_timer = 0.0
 		if regular_count() < order_limit():
 			spawn_random()
+
+
+## Seconds an order waits for a courier before the customer gives up. Towns on
+## your telegraph line wire ahead, so they wait longer.
+func patience(o: Order) -> float:
+	var p := town_map.find_building(o.pickup)
+	var d := town_map.find_building(o.destination)
+	for b in [p, d]:
+		if b and town_map.town_of(b) != "" and town_map.town_of(b) != TownMap.HOME_NAME and GameState.is_wired(town_map.town_of(b)):
+			return CompanyData.ORDER_PATIENCE * RiverData.WIRED_PATIENCE
+	return CompanyData.ORDER_PATIENCE
 
 
 ## Orders not tied to a contract (contract shipments don't count toward the limit).
@@ -213,6 +228,9 @@ func order_limit() -> int:
 		limit += extra_orders_with_territory
 	if GameState.is_built("office"):
 		limit += CompanyData.OFFICE_EXTRA_ORDERS
+	if GameState.has_coast:
+		limit += 3
+	limit += int(GameState.hq_perk("orders", 0.0))
 	return limit + GameState.hired_count * max_orders_per_hired_courier
 
 
@@ -234,6 +252,10 @@ func available_kinds() -> Array[String]:
 		kinds.append("valuable")
 	if GameState.has_railroad:
 		kinds.append("rail")
+	if GameState.has_coast:
+		kinds.append("river")
+	if GameState.wired_count() > 0:
+		kinds.append("wire")
 	return kinds
 
 
@@ -244,6 +266,8 @@ func _kind_weight(k: String) -> float:
 		w *= DangerData.AUTUMN_FREIGHT
 	if k == "valuable" and GameState.event_on("gold_strike"):
 		w *= 4.0
+	if k == "wire":
+		w *= GameState.wired_count()
 	return w
 
 
@@ -267,6 +291,8 @@ func spawn_random() -> void:
 				"territory": spawn_territory()
 				"valuable": spawn_valuable()
 				"rail": spawn_rail()
+				"river": spawn_river()
+				"wire": spawn_wired_telegram()
 			return
 
 
@@ -364,7 +390,7 @@ func spawn_territory() -> void:
 	var size := _letter_or_parcel()
 	var key := "post" if size == Order.Size.LETTER else "store"
 	var towns := town_map.known_towns()
-	var far := towns.filter(func(t: Dictionary) -> bool: return t.unlock == "territory")
+	var far := towns.filter(func(t: Dictionary) -> bool: return t.unlock == "territory" or t.unlock == "coast")
 	if far.is_empty():
 		return
 	var here: Dictionary = _pick_by_rep(far)
@@ -382,17 +408,25 @@ func spawn_territory() -> void:
 		_add(other_hub, hub, size, SECTION_TERRITORY)
 
 
-## Towns that think well of you send more work your way.
+## Towns that think well of you send more work your way, and towns on your
+## telegraph line more still.
 func _pick_by_rep(towns: Array) -> Dictionary:
 	var total := 0.0
 	for t: Dictionary in towns:
-		total += 20.0 + GameState.rep(t.name)
+		total += _town_weight(t.name)
 	var roll := randf() * total
 	for t: Dictionary in towns:
-		roll -= 20.0 + GameState.rep(t.name)
+		roll -= _town_weight(t.name)
 		if roll <= 0.0:
 			return t
 	return towns[-1]
+
+
+func _town_weight(town: String) -> float:
+	var w := 20.0 + GameState.rep(town)
+	if GameState.is_wired(town) and town != TownMap.HOME_NAME:
+		w *= RiverData.WIRED_ORDER_WEIGHT
+	return w
 
 
 ## A sack of mail for a timetabled run between two post offices. Goes
@@ -463,6 +497,77 @@ func spawn_rail() -> void:
 		orders_changed.emit(orders)
 
 
+## Milestone 9: goods and mail off the steamboats, from a landing to someone in
+## its town, or something going out on the boat.
+func spawn_river() -> void:
+	var landings := town_map.buildings.filter(func(b: TownBuilding) -> bool: return b.landing and town_map.is_unlocked(b))
+	if landings.is_empty():
+		return
+	var landing: TownBuilding = landings.pick_random()
+	var town := town_map.town_of(landing)
+	var size := _letter_or_parcel()
+	if randf() < 0.3 and GameState.company_could_carry(Order.new(0, "", "", 0, Order.Size.FREIGHT)):
+		size = Order.Size.FREIGHT
+	var choices := town_map.buildings_in(town).filter(func(b: TownBuilding) -> bool:
+		return size == Order.Size.LETTER or not NO_PARCELS.has(b.name))
+	if choices.is_empty():
+		return
+	var other: TownBuilding = choices.pick_random()
+	var order: Order
+	if randf() < 0.3:
+		order = _add(other, landing, size, SECTION_RIVER)
+	else:
+		order = _add(landing, other, size, SECTION_RIVER)
+	if order:
+		order.pay += 3
+		orders_changed.emit(orders)
+
+
+## Milestone 9: crates off a ship at Port Ransome, for a store somewhere in the
+## territory. Freight for a cargo wagon if the company has one, else big parcels.
+func spawn_import() -> bool:
+	var from := town_map.find_building(RiverData.IMPORT_FROM)
+	var stores := RiverData.IMPORT_TO.filter(func(n: String) -> bool: return _open(n))
+	if from == null or stores.is_empty() or not town_map.is_unlocked(from):
+		return false
+	# The biggest crate the company can carry: freight, else big parcels.
+	var size := Order.Size.MEDIUM
+	for big in [Order.Size.FREIGHT, Order.Size.XLARGE, Order.Size.LARGE]:
+		if GameState.company_could_carry(Order.new(0, "", "", 0, big)):
+			size = big
+			break
+	var order := _add(from, town_map.find_building(stores.pick_random()), size, RiverData.SECTION_IMPORTS)
+	if order == null:
+		return false
+	order.tag = "import"
+	order.pay = roundi(order.pay * RiverData.IMPORT_PAY_MULT)
+	orders_changed.emit(orders)
+	return true
+
+
+## Milestone 9: a telegram wired in to a town on your telegraph line, from its
+## post office (the wire desk) to someone in town. Same deadline rules as at home.
+func spawn_wired_telegram() -> void:
+	var towns := town_map.known_towns().filter(func(t: Dictionary) -> bool:
+		return t.name != TownMap.HOME_NAME and GameState.is_wired(t.name))
+	if towns.is_empty():
+		return
+	var t: Dictionary = towns.pick_random()
+	var desk := town_map.find_building(t.post)
+	var places := town_map.buildings_in(t.name).filter(func(b: TownBuilding) -> bool: return b != desk and GameState.is_open(b.name))
+	if desk == null or places.is_empty():
+		return
+	var to: TownBuilding = places.pick_random()
+	var order := _add(desk, to, Order.Size.TELEGRAM, SECTION_TELEGRAM)
+	if order == null:
+		return
+	var across := town_map.find_path(desk.door_world(), to.door_world()).size()
+	order.pay = BASE_PAY[Order.Size.TELEGRAM] + 6 + roundi(across * TELEGRAM_PAY_PER_TILE)
+	# Someone has to be in town to run it: a generous deadline, as from the edge of town.
+	order.deadline = GameState.play_time + across / 2.5 * 1.4 + 60.0
+	orders_changed.emit(orders)
+
+
 func _area_open(key: String) -> bool:
 	match key:
 		"outskirts": return GameState.has_outskirts
@@ -500,6 +605,9 @@ func spawn_passenger() -> void:
 		places.append(SPRINGS_HOTEL)  # The busiest run.
 	if GameState.has_territory:
 		for t in TownMap.TERRITORY_TOWNS:
+			places.append(t.hotel)
+	if GameState.has_coast:
+		for t in RiverData.TOWNS:
 			places.append(t.hotel)
 	var other: String = places.pick_random()
 	if randf() < 0.5:
@@ -543,7 +651,7 @@ func _pick_parcel_size() -> int:
 func pay_for(pickup: TownBuilding, dest: TownBuilding, size: Order.Size) -> int:
 	var tiles := town_map.find_path(pickup.door_world(), dest.door_world()).size()
 	var base: int = BASE_PAY[size] + tiles / tiles_per_extra_dollar
-	return roundi(base * rep_multiplier(pickup, dest) * _festival_mult(pickup, dest))
+	return roundi(base * rep_multiplier(pickup, dest) * _festival_mult(pickup, dest) * GameState.hq_perk("pay", 1.0))
 
 
 ## Towns that think well of you pay more: the average of both ends.
@@ -563,7 +671,7 @@ func _add(pickup: TownBuilding, dest: TownBuilding, size: Order.Size, section :=
 	order.section = section if section != "" else _default_section(order)
 	if not GameState.company_could_carry(order):
 		return null
-	if order.is_parcel() and GameState.has_outskirts and section != SECTION_CONTRACT:
+	if order.is_parcel() and GameState.has_outskirts and section != SECTION_CONTRACT and section != RiverData.SECTION_IMPORTS:
 		_make_special(order, pickup, dest)
 	orders.append(order)
 	_next_id += 1
@@ -600,8 +708,8 @@ func _default_section(order: Order) -> String:
 
 
 ## Adds one shipment for a contract. Returns it, or null.
-func add_contract_order(contract_id: int, pickup: String, destination: String, size: Order.Size, pay: int) -> Order:
-	var order := _add(town_map.find_building(pickup), town_map.find_building(destination), size, SECTION_CONTRACT)
+func add_contract_order(contract_id: int, pickup: String, destination: String, size: Order.Size, pay: int, section := SECTION_CONTRACT) -> Order:
+	var order := _add(town_map.find_building(pickup), town_map.find_building(destination), size, section)
 	if order:
 		order.pay = pay
 		order.contract_id = contract_id

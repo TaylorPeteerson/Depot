@@ -172,6 +172,8 @@ const BRANCHES := {
 	"Juniper Flats": 1400,
 	"Red Mesa": 1600,
 	"Fort Halloway": 1800,
+	"Cottonwood": 1500,
+	"Port Ransome": 2200,
 }
 const BRANCH_MAX_COURIERS := 2
 const BRANCH_ORDER_INTERVAL := 6.0

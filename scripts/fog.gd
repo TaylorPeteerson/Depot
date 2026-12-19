@@ -18,6 +18,7 @@ var _dirty := false
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR  # Soft edges.
 	cells = Vector2i(ceili(float(TownMap.MAP_SIZE.x) / CELL), ceili(float(TownMap.MAP_SIZE.y) / CELL))
+	_migrate_old_map()
 	var fresh := GameState.explored.size() != cells.x * cells.y
 	if fresh:
 		GameState.explored = PackedByteArray()
@@ -32,6 +33,21 @@ func _ready() -> void:
 	GameState.outskirts_unlocked.connect(reveal_known)
 	GameState.springs_unlocked.connect(reveal_known)
 	GameState.territory_unlocked.connect(reveal_known)
+	GameState.coast_unlocked.connect(reveal_known)
+
+
+## Saves from before Milestone 9 have fog for the smaller 420 x 240 map: copy it
+## over, row by row, so explored land stays explored.
+func _migrate_old_map() -> void:
+	var old := Vector2i(ceili(420.0 / CELL), ceili(240.0 / CELL))
+	if GameState.explored.size() != old.x * old.y or old == cells:
+		return
+	var grown := PackedByteArray()
+	grown.resize(cells.x * cells.y)
+	for y in old.y:
+		for x in old.x:
+			grown[y * cells.x + x] = GameState.explored[y * old.x + x]
+	GameState.explored = grown
 
 
 func _process(_delta: float) -> void:
@@ -119,3 +135,12 @@ func reveal_known() -> void:
 	if GameState.has_territory:
 		for t in TownMap.TERRITORY_TOWNS:
 			reveal_rect(Rect2i(t.origin, t.size), 3)
+	if GameState.has_coast:
+		# The packet company's chart: the river, its landings, the new towns and roads.
+		reveal_line(RiverData.BOAT_PATH, 5)
+		for t in RiverData.TOWNS:
+			reveal_rect(Rect2i(t.origin, t.size), 3)
+		for l in RiverData.LANDINGS:
+			reveal_rect(l.rect, 4)
+		for road in RiverData.ROADS:
+			reveal_line(road.points, 4)

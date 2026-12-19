@@ -23,8 +23,10 @@ var dangers: Dangers  ## Weather, seasons, territory events, posses.
 var wildlife: Wildlife
 var weather_fx: WeatherFX
 var railroad: Railroad  ## Milestone 8: track, trains and orders sent by rail.
+var steamboats: Steamboats  ## Milestone 9: steamboats on the river, ships at the port.
 var rivals: Rivals
 var newspaper: Newspaper
+var progress: Progress  ## Milestone 10: tutorial, challenge, achievements.
 var night: CanvasModulate  ## Tints the map darker at night.
 var _ui_timer := 0.0
 var _autosave_timer := 0.0
@@ -77,6 +79,12 @@ func _ready() -> void:
 	railroad.town_map = town_map
 	town_map.add_child(railroad)
 	town_map.move_child(railroad, town_map.fog.get_index())  # Under the fog.
+	steamboats = Steamboats.new()
+	steamboats.name = "Steamboats"
+	steamboats.main = self
+	steamboats.town_map = town_map
+	town_map.add_child(steamboats)
+	town_map.move_child(steamboats, town_map.fog.get_index())
 	rivals = Rivals.new()
 	rivals.name = "Rivals"
 	rivals.main = self
@@ -121,25 +129,45 @@ func _ready() -> void:
 	order_board.order_gave_up.connect(_on_order_gave_up)
 	GameState.wagon_changed.connect(_on_wagon_changed)
 	GameState.railroad_unlocked.connect(_on_railroad_unlocked)
+	GameState.coast_unlocked.connect(_on_coast_unlocked)
 	hud.paper_requested.connect(open_newspaper)
 
 	player_courier.order_board = order_board
 	_add_courier(player_courier)
+	GameState.migrate_old_save()
+	var fresh := GameState.fresh_start
+	GameState.fresh_start = false
 	if not GameState.pending_load.is_empty():
 		_apply_save(GameState.pending_load)
 		GameState.pending_load = {}
-		hud.show_hint("Game loaded.")
+		hud.show_hint("Game loaded (slot %d)." % GameState.slot)
 	else:
-		hud.show_hint("Welcome to Depot! Open Orders (bottom of the screen) and pick a letter to get started. Name your company in the Company menu (P).")
+		hud.show_hint("Welcome to Depot! Open Orders (%s) and pick a letter to get started." % Settings.key_text("depot_orders"))
 	_select_courier(player_courier)
 	if GameState.has_outskirts:
 		hud.show_view_button()
 		hud.show_contracts_button()
 	hud.set_view(camera.is_outskirts_view())
-	if not GameState.started:
-		GameState.started = true
-		if GameState.has_save():
-			open_game_menu(true)
+	progress = Progress.new()
+	progress.name = "Progress"
+	progress.main = self
+	add_child(progress)
+	hud.show_speed(Engine.time_scale)
+	Sound.music("game")
+	if fresh:
+		_opening_letter()
+		(func() -> void: save_game()).call_deferred()  # The slot shows this company from the start.
+
+
+## The first letter of a new game, with the challenge if there is one.
+func _opening_letter() -> void:
+	var body := "Welcome to %s. The town has letters piling up and nobody to carry them. Take them from the Post Office to whoever they're for, and you'll be paid for each one.\n\nDo well and the General Store will want parcels carried, folks out of town will write, and the territory beyond will open up." % TownMap.HOME_NAME
+	var c: Dictionary = ProgressData.CHALLENGES.get(GameState.challenge, ProgressData.CHALLENGES.free)
+	if GameState.challenge != "free":
+		body += "\n\nYour challenge, %s: %s It's spring %d now. A year is 16 days." % [c.name, c.blurb, ProgressData.START_YEAR]
+	if GameState.tutorial_step == 0:
+		body += "\n\nThe tutorial at the top left will walk you through the first steps."
+	hud.show_letter("A letter from the Postmaster", body + "\n\n- J. Whitlock, Postmaster")
 
 
 func _process(delta: float) -> void:
@@ -167,6 +195,7 @@ func _process(delta: float) -> void:
 	_fog_timer += delta
 	if _fog_timer >= 0.2:
 		_fog_timer = 0.0
+		_check_ferries()
 		for c in couriers:
 			var sight := 6.0 if c.mount() == "" else 8.0
 			if c.trait_key == "scout":
@@ -187,45 +216,62 @@ func _process(delta: float) -> void:
 	_autosave_timer += delta
 	if _autosave_timer >= GameState.AUTOSAVE_INTERVAL:
 		_autosave_timer = 0.0
-		if save_game():
+		if save_game(true):
 			hud.show_hint("Autosaved.")
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		save_game()
+		save_game(true)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if not key.pressed or key.echo:
 		return
-	if key.ctrl_pressed and key.keycode == KEY_S:
-		hud.show_hint("Game saved." if save_game() else "Couldn't save the game.")
+	if key.ctrl_pressed and Settings.pressed(event, "depot_save"):
+		var ok := save_game()
+		hud.show_hint("Game saved (slot %d)." % GameState.slot if ok else "Couldn't save the game.")
+		if ok:
+			progress.note("save")
+		return
+	var handled := true
+	if Settings.pressed(event, "depot_contracts"):
+		if GameState.has_outskirts:
+			open_contracts()
+	elif Settings.pressed(event, "depot_couriers"):
+		open_couriers_menu()
+	elif Settings.pressed(event, "depot_company"):
+		open_company_menu()
+	elif Settings.pressed(event, "depot_camp"):
+		camp(selected_courier)
+	elif Settings.pressed(event, "depot_ledger"):
+		open_company_menu("Ledger")
+	elif Settings.pressed(event, "depot_roads"):
+		if GameState.has_territory:
+			toggle_road_mode()
+	elif Settings.pressed(event, "depot_pause"):
+		_set_speed(_speed_before_pause if Engine.time_scale == 0.0 else 0.0)
+	elif Settings.pressed(event, "depot_speed1"):
+		_set_speed(1.0)
+	elif Settings.pressed(event, "depot_speed2"):
+		_set_speed(2.0)
+	elif Settings.pressed(event, "depot_speed3"):
+		_set_speed(4.0)
+	elif Settings.pressed(event, "depot_orders"):
+		hud.toggle_orders()
+	elif Settings.pressed(event, "depot_paper"):
+		open_newspaper()
+	elif Settings.pressed(event, "depot_stats"):
+		hud.add_child(StatsMenu.new())
+	elif Settings.pressed(event, "depot_view"):
+		camera.toggle_view()
+	else:
+		handled = false
+	if handled:
+		get_viewport().set_input_as_handled()
 		return
 	match key.keycode:
-		KEY_C:
-			if GameState.has_outskirts:
-				open_contracts()
-		KEY_K:
-			open_couriers_menu()
-		KEY_P:
-			open_company_menu()
-		KEY_H:
-			camp(selected_courier)
-		KEY_L:
-			open_company_menu("Ledger")
-		KEY_R:
-			if GameState.has_territory:
-				toggle_road_mode()
-		KEY_SPACE:
-			_set_speed(_speed_before_pause if Engine.time_scale == 0.0 else 0.0)
-		KEY_1: _set_speed(1.0)
-		KEY_2: _set_speed(2.0)
-		KEY_3: _set_speed(4.0)
-		KEY_O: hud.toggle_orders()
-		KEY_N: open_newspaper()
-		KEY_M, KEY_TAB: camera.toggle_view()
 		KEY_ENTER, KEY_KP_ENTER:
 			if _road_mode:
 				_build_road()
@@ -252,6 +298,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				GameState.unlock_springs()
 				GameState.unlock_territory()
 				GameState.unlock_railroad()
+				GameState.unlock_coast()
 				if not GameState.has_bank_account:
 					GameState.has_bank_account = true
 				GameState.bank_balance += 6000
@@ -313,6 +360,8 @@ func _set_speed(speed: float, force := false) -> void:
 		return
 	if speed > 0.0:
 		_speed_before_pause = speed
+	if speed != 1.0 and progress:
+		progress.note("speed")
 	Engine.time_scale = speed
 	hud.show_speed(speed)
 
@@ -406,6 +455,7 @@ func hire_courier(index := 0, office := "") -> bool:
 	c.courier_name = who.name
 	c.trait_key = who.trait
 	c.coat_color = who.color
+	GameState.stat_add("hired")
 	hud.set_couriers(couriers, selected_courier)
 	var where := "" if office == "" else " at the %s branch" % office
 	hud.show_hint("%s (%s) joins the company%s and starts looking for work." % [c.courier_name, CompanyData.trait_name(c.trait_key), where])
@@ -525,7 +575,7 @@ func wages_per_minute() -> int:
 	var total := GameState.guard_wages()
 	for c in couriers:
 		total += c.wage()
-	return total
+	return roundi(total * GameState.hq_perk("wages", 1.0))
 
 
 func _pay_wages(delta: float) -> void:
@@ -584,6 +634,10 @@ func _on_map_clicked(world_pos: Vector2) -> void:
 		return
 	var building := town_map.building_at(world_pos)
 	if building == null:
+		var hq := Rect2(Vector2(RiverData.HQ_RECT.position * TownMap.TILE), Vector2(RiverData.HQ_RECT.size * TownMap.TILE))
+		if GameState.has_territory and hq.has_point(world_pos) and _edit_courier == null and selected_order == null:
+			open_company_menu("HQ")
+			return
 		if _edit_courier == null and selected_order == null and selected_courier:
 			_move_courier(selected_courier, world_pos)
 		return
@@ -596,11 +650,12 @@ func _on_map_clicked(world_pos: Vector2) -> void:
 	var order := selected_order
 	var c := selected_courier
 	if building.station and building.name != order.destination and building.name != order.pickup:
-		# Milestone 8: click a depot to send the order by train.
-		var why := railroad.rail_problem(order, building)
+		# Milestone 8: click a depot to send the order by train (or, Milestone 9, a landing for the steamboat).
+		var line := line_for(building)
+		var why := line.rail_problem(order, building)
 		if why != "":
-			hud.show_hint("That can't go by train: %s." % why)
-		elif give_order_by_rail(c, order) and Input.is_key_pressed(KEY_SHIFT):
+			hud.show_hint("That can't go by %s: %s." % [line.vehicle(), why])
+		elif give_order_by_rail(c, order, line) and Input.is_key_pressed(KEY_SHIFT):
 			hud.toggle_orders(true)
 		return
 	if building.name != order.destination:
@@ -655,8 +710,19 @@ func give_order(c: Courier, order: Order, quiet := false) -> bool:
 	return true
 
 
-## Gives an order to a courier to take to the depot, for the next train.
-func give_order_by_rail(c: Courier, order: Order) -> bool:
+## The railroad or the steamboat line that stops at this depot or landing.
+func line_for(b: TownBuilding) -> Railroad:
+	return steamboats if b != null and b.landing else railroad
+
+
+func line_named(key: String) -> Railroad:
+	return steamboats if key == "river" else railroad
+
+
+## Gives an order to a courier to take to the depot, for the next train (or boat).
+func give_order_by_rail(c: Courier, order: Order, line: Railroad = null) -> bool:
+	if line == null:
+		line = railroad
 	var why := c.why_cant_carry(order)
 	if why != "":
 		hud.show_hint("%s can't take that: %s." % [c.courier_name, why])
@@ -665,11 +731,11 @@ func give_order_by_rail(c: Courier, order: Order) -> bool:
 		hud.show_hint("Not enough room (%d/%d %s used). Deliver something first." % [c.used_space(), c.capacity(), c.unit()])
 		return false
 	order_board.remove_order(order)
-	railroad.route_by_rail(c, order)
+	line.route_by_rail(c, order)
 	if selected_order == order:
 		_select_order(null)
-	hud.show_hint("%s will take it to the %s for the train to the %s (rail fee about $%d)." % [
-		c.courier_name, order.rail_from, order.rail_to, GameState.rail_fee(order)])
+	hud.show_hint("%s will take it to the %s for the %s to the %s (fee about $%d)." % [
+		c.courier_name, order.rail_from, line.vehicle(), order.rail_to, line.fee(order)])
 	return true
 
 
@@ -714,6 +780,8 @@ func _on_visited(building: TownBuilding) -> void:
 func open_building_menu(building: TownBuilding) -> void:
 	var menu := BuildingMenu.new(building, player_courier)
 	menu.hire_requested.connect(hire_courier)
+	if progress:
+		progress.note("building")
 	hud.add_child(menu)
 
 
@@ -787,7 +855,7 @@ func _show_overlays_for(c: Courier) -> void:
 func _on_delivered(order: Order, courier: Courier = null) -> void:
 	if order.rail_stage == 1:
 		# Milestone 8: handed over at the depot, not delivered yet.
-		hud.show_hint(railroad.consign(order))
+		hud.show_hint(line_named(order.rail_line()).consign(order))
 		return
 	if order.is_payment():
 		var fee := DangerData.COD_FEE_BASE + roundi(order.cod_amount * DangerData.COD_FEE_SHARE)
@@ -830,6 +898,7 @@ func _on_delivered(order: Order, courier: Courier = null) -> void:
 		GameState.town_deliveries[town] = int(GameState.town_deliveries.get(town, 0)) + 1
 	var late := order.is_telegram() and order.time_left() < 0.0
 	if late:
+		GameState.stat_add("late")
 		pay = LATE_TELEGRAM_PAY
 		note = " The telegram was late, so it hardly paid."
 	elif courier and courier.is_player and GameState.has_skill("sharp_eye"):
@@ -850,6 +919,7 @@ func _on_delivered(order: Order, courier: Courier = null) -> void:
 		GameState.add_xp(_xp_for(order, from, dest))
 	note += _collect_materials(order, from, dest)
 	hud.show_hint("Delivered to the %s. +$%d.%s" % [order.destination, pay, note])
+	Sound.play("coin", 0.0 if courier == null or courier.is_player else -9.0)
 	contract_board.on_delivered(order)
 
 
@@ -1043,17 +1113,58 @@ func _on_railroad_unlocked() -> void:
 		+ "Respectfully,\nThe Superintendent, %s" % RailData.RAILROAD_NAME)
 
 
+## Milestone 9: couriers pay the ferryman as they roll onto a ferry.
+var _on_ferry := {}
+
+
+func _check_ferries() -> void:
+	if not GameState.has_coast:
+		return
+	for c in couriers:
+		var t := town_map.terrain_at(TownMap.world_to_tile(c.position))
+		var aboard := t == TownMap.Terrain.FERRY
+		if aboard and not _on_ferry.get(c, false):
+			var fare := RiverData.FERRY_FEE_WAGON if c.is_wagon else RiverData.FERRY_FEE
+			GameState.pay_bill(fare, "Ferries")
+			if c == selected_courier:
+				hud.show_hint("%s pays the ferryman $%d to cross the %s." % [c.courier_name, fare, RiverData.RIVER_NAME])
+		_on_ferry[c] = aboard
+
+
+func _on_coast_unlocked() -> void:
+	camera.refresh_bounds()
+	town_map.queue_redraw()
+	hud.show_letter(
+		"A letter from the %s" % RiverData.PACKET_COMPANY,
+		"Dear Sir or Madam,\n\nYour company's name is known from Juniper Flats to the Fort. We write to say that our "
+		+ "steamboats now run the %s, from Mesa Landing below Red Mesa, past the new river town of Cottonwood, " % RiverData.RIVER_NAME
+		+ "all the way down to the sea at Port Ransome.\n\n"
+		+ "Send your mail, parcels, freight and strongboxes by boat just as you would by train: select an order and click "
+		+ "the landing in its town. Our fees are lower than the railroad's, but boats are slower, and the river keeps its "
+		+ "own timetable: plenty of boats at high water in spring, only a couple at low water in late summer, and few in winter.\n\n"
+		+ "To reach Cottonwood by road, take the ferry south from the Red Mesa road. The coast road from Fort Halloway "
+		+ "wades the Long Ford, which is impassable at spring high water. A bridge would fix both, for a price.\n\n"
+		+ "Ships from back East put in at Port Ransome twice a day with imported goods for every store in the territory. "
+		+ "And your home Telegraph Office can now string telegraph lines to other towns. Towns on the wire send more work, "
+		+ "and the Territorial Post only gives its government mail contracts to companies wired into the towns on the route.\n\n"
+		+ "Respectfully,\nThe Agent, %s" % RiverData.PACKET_COMPANY)
+	for i in 2:
+		order_board.spawn_river()
+	order_board.spawn_territory()
+
+
 func open_contracts() -> void:
 	hud.add_child(ContractsMenu.new(contract_board))
 
 
-func open_game_menu(start := false) -> void:
-	var menu := GameMenu.new(start)
+func open_game_menu() -> void:
+	var menu := GameMenu.new()
 	menu.save_requested.connect(func() -> void:
-		hud.show_hint("Game saved." if save_game() else "Couldn't save the game."))
-	if start:
-		_set_speed(0.0, true)  # Hold the clock until the player picks.
-		menu.closed.connect(func() -> void: _set_speed(1.0))
+		var ok := save_game()
+		hud.show_hint("Game saved (slot %d)." % GameState.slot if ok else "Couldn't save the game.")
+		if ok:
+			progress.note("save"))
+	menu.save_to_slot.connect(save_to_slot)
 	hud.add_child(menu)
 
 
@@ -1203,7 +1314,8 @@ func _on_outskirts_unlocked() -> void:
 
 # --- Saving and loading -----------------------------------------------------------
 
-func save_game() -> bool:
+## Saves to this game's slot, or its autosave file.
+func save_game(auto := false) -> bool:
 	var data := {
 		"version": GameState.SAVE_VERSION,
 		"saved_at": Time.get_datetime_string_from_system(false, true),
@@ -1215,7 +1327,13 @@ func save_game() -> bool:
 		"hired_total": _hired_total,
 		"camera": {"x": camera.position.x, "y": camera.position.y, "zoom": camera.zoom.x},
 	}
-	return GameState.write_save(data)
+	return GameState.write_save(data, auto)
+
+
+## Saves a copy into another slot; the game saves there from then on.
+func save_to_slot(n: int) -> void:
+	GameState.slot = n
+	hud.show_hint("Saved to slot %d. This game saves there from now on." % n if save_game() else "Couldn't save the game.")
 
 
 ## Puts the map back the way it was saved. GameState was restored before the reload.

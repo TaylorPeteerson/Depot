@@ -5,7 +5,7 @@ extends ModalPanel
 ## and your own courier's skill tree. Opens with the Company button or P
 ## (L opens the ledger).
 
-const TABS := ["Company", "Reputation", "Property", "Branches", "Rivals", "Ledger", "Skills"]
+const TABS := ["Company", "HQ", "Reputation", "Property", "Branches", "Rivals", "Ledger", "Skills"]
 
 var tab := "Company"
 var _tab_buttons := {}
@@ -24,7 +24,7 @@ func _ready() -> void:
 	super._ready()
 	for sig in [GameState.reputation_changed, GameState.property_changed, GameState.skills_changed,
 			GameState.materials_changed, GameState.branches_changed, GameState.ledger_changed,
-			GameState.company_changed, GameState.bank_changed, GameState.rivals_changed]:
+			GameState.company_changed, GameState.bank_changed, GameState.rivals_changed, GameState.river_changed]:
 		sig.connect(_on_state_changed)
 	build_frame("Company", "Your company: its name and colours, how the towns see you, your land, branch offices, the books and your own courier's skills.")
 	var tabs := HBoxContainer.new()
@@ -70,6 +70,7 @@ func refresh() -> void:
 		_tab_buttons[t].set_pressed_no_signal(t == tab)
 	match tab:
 		"Company": _company()
+		"HQ": _headquarters()
 		"Reputation": _reputation()
 		"Property": _property()
 		"Branches": _branches()
@@ -230,6 +231,45 @@ func _property() -> void:
 			add_action(text, "Restore $%d" % o.restore, GameState.can_afford(o.restore), func() -> void: GameState.restore_building(key))
 	if not GameState.has_territory:
 		_dim(add_note("More old buildings wait out in the territory."), 0.6)
+	if GameState.has_coast:
+		BuildingMenu._crossings(self)
+
+
+# --- Milestone 9: the company headquarters --------------------------------------------
+
+func _headquarters() -> void:
+	_dim(add_note("Your headquarters stands on the lot north of Main Street in %s, and grows with the company. Each level needs the company to have grown enough first, and gives a lasting perk." % TownMap.HOME_NAME))
+	if not GameState.has_territory:
+		_dim(add_note("The lot opens once your company carries the territory's mail."), 0.6)
+		return
+	var built := GameState.hq_built()
+	add_heading("Now: %s" % (RiverData.HQ_LEVELS[built - 1].name if built > 0 else "an empty lot"))
+	for i in RiverData.HQ_LEVELS.size():
+		var lv: Dictionary = RiverData.HQ_LEVELS[i]
+		var level := i + 1
+		var text := "%d. %s  ·  %s" % [level, lv.name, lv.perk]
+		if level <= built:
+			add_action(text, "Built", false, Callable())
+		elif level == GameState.hq_level and GameState.construction.has("hq:%d" % level):
+			add_action(text, "Building... %d s" % ceili(GameState.construction["hq:%d" % level]), false, Callable())
+		elif level == GameState.hq_level + 1:
+			var missing := GameState.hq_missing(level)
+			if not missing.is_empty():
+				text += "\nNeeds " + ", ".join(missing) + "."
+			var price := int(lv.price)
+			var tip := "" if missing.is_empty() else "The company hasn't grown enough yet."
+			if tip == "" and not GameState.can_afford(price):
+				tip = "Costs more than you have, cash and bank together."
+			add_action(text, "Build $%d" % price, tip == "", func() -> void:
+				if GameState.build_hq():
+					game().hud.show_hint("Builders start work on your %s." % str(lv.name).to_lower()), tip)
+		else:
+			_dim(add_note(text), 0.55)
+	add_heading("How big you've grown")
+	var main := game()
+	var hired: int = main.couriers.size() - 1
+	_dim(add_note("Deliveries: %d  ·  couriers: %d  ·  branch offices: %d  ·  towns on the wire: %d  ·  government contracts done: %d" % [
+		GameState.total_deliveries(), hired + 1, GameState.branches.size(), GameState.wired_count(), GameState.gov_done.size()]))
 
 
 # --- Branch offices -----------------------------------------------------------------

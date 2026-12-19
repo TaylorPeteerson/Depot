@@ -25,6 +25,8 @@ signal railroad_unlocked  ## Milestone 8: the railroad reaches the territory.
 signal railroad_changed  ## Mail car bought, shipments sent or arrived, settings.
 signal rivals_changed  ## Rival offices grew, shrank or were bought out.
 signal paper_published  ## A new morning newspaper.
+signal coast_unlocked  ## Milestone 9: the river, its steamboats and the coast.
+signal river_changed  ## Telegraph lines, bridges, the headquarters, the steamboat cabin.
 
 const STARTING_MONEY := 0
 const MAIL_DELIVERIES_TO_UNLOCK_PARCELS := 12
@@ -142,9 +144,13 @@ const HOTEL_STABLING_PRICE := 2
 ## You can turn in from this hour on (and any time before dawn).
 const BEDTIME := 18.0
 
-## Save file. One slot; autosaves write to it too.
-const SAVE_PATH := "user://depot_save.json"
-const SAVE_VERSION := 1
+## Save files (Milestone 10): three slots, each with its own autosave file.
+## The single save of earlier versions becomes slot 1.
+const OLD_SAVE_PATH := "user://depot_save.json"
+const SLOTS := 3
+const SAVE_VERSION := 2
+const MAIN_SCENE := "res://scenes/main.tscn"
+const TITLE_SCENE := "res://scenes/title.tscn"
 const AUTOSAVE_INTERVAL := 180.0  ## In-game seconds.
 
 var money: int = STARTING_MONEY
@@ -260,8 +266,32 @@ var papers: Array = []  ## Back issues, newest last.
 var last_paper_day := 0
 var day_deliveries: Dictionary = {}  ## str(day) -> deliveries made that day.
 
-## True once the game has shown its start screen, so a reload doesn't show it again.
-var started := false
+# Milestone 9: rivers and the coast (see river_data.gd for the fixed data).
+var has_coast := false
+var has_cabin := false  ## Your own cabin on every steamboat (fees halved).
+var river_sent := 0  ## Orders sent by steamboat, all told.
+## Telegraph lines: [{"town": town wired, "from": the town it runs from}].
+var wires: Array = []
+var bridges: Array = []  ## Crossings (RiverData.CROSSINGS keys) bridged, or being bridged.
+var hq_level := 0  ## Company headquarters built (0 = none yet). Counts one being built.
+var gov_done: Array = []  ## Government contracts finished.
+var imports_delivered := 0
+var last_ship := -1  ## abs hour of the last ship that came in to Port Ransome.
+
+# Milestone 10: save slots, challenges, the tutorial, stats and achievements.
+var slot := 1  ## The save slot this company saves to (1 to SLOTS). Not saved in the file.
+var challenge := "free"  ## Key of ProgressData.CHALLENGES.
+var challenge_state := ""  ## "", "won" or "failed".
+var tutorial_step := 0  ## Index into ProgressData.TUTORIAL; -1 once done or skipped.
+var achievements: Array = []  ## Keys of ProgressData.ACHIEVEMENTS earned in this game.
+## Running totals for the stats screen: earned, spent, held_up, robbed_loss, posses,
+## animals, hired, late. Distance is in `traveled`.
+var stats: Dictionary = {}
+var traveled := 0.0  ## Pixels walked, ridden and driven by all your couriers.
+## Stats at the start of this year, for the year-end paper.
+var year_marks: Dictionary = {}
+## Set by new_game(): Main saves the slot once the map is up and shows the opening letter.
+var fresh_start := false
 
 
 func _process(delta: float) -> void:
@@ -309,7 +339,23 @@ func clock_text() -> String:
 	var h12 := hh % 12
 	if h12 == 0:
 		h12 = 12
-	return "Day %d  ·  %d:%02d %s" % [day, h12, mm, ampm]
+	return "Day %d, %d  ·  %d:%02d %s" % [day, year(), h12, mm, ampm]
+
+
+func year(for_day := -1) -> int:
+	return ProgressData.year_of(day if for_day < 0 else for_day)
+
+
+func stat(key: String) -> int:
+	return int(stats.get(key, 0))
+
+
+func stat_add(key: String, amount := 1) -> void:
+	stats[key] = int(stats.get(key, 0)) + amount
+
+
+func miles_traveled() -> float:
+	return traveled / TownMap.TILE / TownMap.TILES_PER_MILE
 
 
 ## How dark it is, 0 (day) to 1 (deep night), easing in at dusk and out at dawn.
@@ -512,6 +558,10 @@ func record_delivery(order: Order) -> void:
 	deliveries_changed.emit(total_deliveries())
 	if has_territory and not has_railroad and territory_deliveries() >= RailData.UNLOCK_DELIVERIES:
 		unlock_railroad()
+	if has_railroad and not has_coast and territory_deliveries() >= RiverData.UNLOCK_DELIVERIES:
+		unlock_coast()
+	if order.tag == "import":
+		imports_delivered += 1
 	if has_outskirts and not has_springs and out_of_town_delivered >= OUT_OF_TOWN_TO_UNLOCK_SPRINGS:
 		unlock_springs()
 	if has_springs and not has_territory and out_of_town_delivered >= OUT_OF_TOWN_TO_UNLOCK_TERRITORY:
@@ -581,6 +631,139 @@ func unlock_railroad() -> void:
 	add_news("The %s opens! Trains now run the %s from %s to Juniper Flats, and rival mail companies follow the rails into the territory." % [
 		RailData.RAILROAD_NAME, RailData.LINE_NAME, TownMap.HOME_NAME], 10)
 	railroad_unlocked.emit()
+
+
+func unlock_coast() -> void:
+	if has_coast:
+		return
+	has_coast = true
+	add_news("Steamboats on the %s! The %s opens landings at Red Mesa and Cottonwood, and %s's couriers can now reach the sea at Port Ransome." % [
+		RiverData.RIVER_NAME, RiverData.PACKET_COMPANY, company_name], 10)
+	coast_unlocked.emit()
+
+
+# --- Milestone 9: the river, telegraph lines, the headquarters ------------------------
+
+## "high" in spring, "low" in late summer, else "normal".
+func river_state(for_day := -1) -> String:
+	var d := day if for_day < 0 else for_day
+	var s: String = DangerData.SEASONS[season_index(d)]
+	if s == "Spring":
+		return "high"
+	if s == "Summer" and (d - 1) % DangerData.DAYS_PER_SEASON >= DangerData.DAYS_PER_SEASON - RiverData.LOW_WATER_DAYS:
+		return "low"
+	return "normal"
+
+
+func river_fee(order: Order) -> int:
+	var share := RiverData.FREIGHT_FEE_SHARE if order.is_freight() else RiverData.FEE_SHARE
+	if has_cabin:
+		share *= RiverData.CABIN_FEE_MULT
+	return maxi(RiverData.MIN_FEE, roundi(order.pay * share))
+
+
+func buy_cabin() -> bool:
+	if has_cabin or not spend_money(RiverData.CABIN_PRICE, "Steamboats"):
+		return false
+	has_cabin = true
+	add_news("%s takes a cabin on every %s steamboat for its mail." % [company_name, RiverData.RIVER_NAME], 5)
+	river_changed.emit()
+	return true
+
+
+## Whether a town is on the telegraph (your home town always is).
+func is_wired(town: String) -> bool:
+	if town == TownMap.HOME_NAME:
+		return true
+	for w in wires:
+		if w.town == town:
+			return not construction.has("wire:" + town)
+	return false
+
+
+func wire_planned(town: String) -> bool:
+	for w in wires:
+		if w.town == town:
+			return true
+	return false
+
+
+func wired_count() -> int:
+	var n := 0
+	for w in wires:
+		if is_wired(w.town):
+			n += 1
+	return n
+
+
+## Starts stringing a telegraph line to a town from `from` (already wired).
+func build_wire(town: String, from: String, price: int) -> bool:
+	if wire_planned(town) or not is_wired(from) or not spend_money(price, "Telegraph"):
+		return false
+	wires.append({"town": town, "from": from})
+	construction["wire:" + town] = RiverData.WIRE_TIME
+	river_changed.emit()
+	return true
+
+
+func is_bridged(key: String) -> bool:
+	return bridges.has(key) and not construction.has("bridge:" + key)
+
+
+func build_bridge(key: String) -> bool:
+	if bridges.has(key) or not RiverData.CROSSINGS.has(key):
+		return false
+	var c: Dictionary = RiverData.CROSSINGS[key]
+	if not spend_money(int(c.bridge), "Building"):
+		return false
+	bridges.append(key)
+	construction["bridge:" + key] = float(c.time)
+	river_changed.emit()
+	return true
+
+
+## The headquarters level that's standing and finished (0 = none).
+func hq_built() -> int:
+	return hq_level - 1 if construction.has("hq:%d" % hq_level) else hq_level
+
+
+## What's still missing before the next headquarters level, or [].
+func hq_missing(level: int) -> Array[String]:
+	var out: Array[String] = []
+	var need: Dictionary = RiverData.HQ_LEVELS[level - 1]
+	if total_deliveries() < int(need.deliveries):
+		out.append("%d deliveries (%d so far)" % [int(need.deliveries), total_deliveries()])
+	if branches.size() < int(need.branches):
+		out.append("%d branch office%s" % [int(need.branches), "" if int(need.branches) == 1 else "s"])
+	if wired_count() < int(need.wires):
+		out.append("%d telegraph line%s" % [int(need.wires), "" if int(need.wires) == 1 else "s"])
+	if gov_done.size() < int(need.gov):
+		out.append("a finished government mail contract")
+	return out
+
+
+func build_hq() -> bool:
+	var next := hq_level + 1
+	if next > RiverData.HQ_LEVELS.size() or construction.has("hq:%d" % hq_level) or not hq_missing(next).is_empty():
+		return false
+	var info: Dictionary = RiverData.HQ_LEVELS[next - 1]
+	if not spend_money(int(info.price), "Building"):
+		return false
+	hq_level = next
+	construction["hq:%d" % next] = float(info.time)
+	river_changed.emit()
+	return true
+
+
+## A headquarters perk: the multiplier (or extra count) it gives, or the default.
+func hq_perk(key: String, default: float) -> float:
+	var built := hq_built()
+	var value := default
+	for i in built:
+		var lv: Dictionary = RiverData.HQ_LEVELS[i]
+		if lv.has(key):
+			value = float(lv[key]) if default == 1.0 else value + float(lv[key])
+	return value
 
 
 ## Seconds since the game began (day 1, midnight). Trains run on this clock.
@@ -878,6 +1061,8 @@ func record_income(category: String, amount: int) -> void:
 	if amount <= 0:
 		return
 	var today := _ledger_today()
+	if category != "Testing":
+		stat_add("earned", amount)
 	today["in"][category] = int(today["in"].get(category, 0)) + amount
 	ledger_changed.emit()
 
@@ -886,6 +1071,8 @@ func record_expense(category: String, amount: int) -> void:
 	if amount <= 0:
 		return
 	var today := _ledger_today()
+	if category != "Robbed":
+		stat_add("spent", amount)
 	today["out"][category] = int(today["out"].get(category, 0)) + amount
 	ledger_changed.emit()
 
@@ -911,6 +1098,7 @@ func change_rep(town: String, amount: float) -> void:
 	if amount > 0.0:
 		if has_skill("smooth_talker"):
 			amount *= 1.5
+		amount *= hq_perk("rep", 1.0)
 		# The better they already think of you, the harder it is to impress them.
 		amount *= clampf((100.0 - rep(town)) / 60.0, 0.1, 1.0)
 	var before := rep_tier_name(town)
@@ -1108,6 +1296,19 @@ func _finish_job(job: String) -> void:
 	var label := ""
 	if parts[0] == "plot":
 		label = "Your %s is built." % CompanyData.PLOT_BUILDINGS[parts[1]].name.to_lower()
+	elif parts[0] == "wire":
+		label = "The telegraph line to %s is up. Folks there can wire you now: more orders, and telegrams of their own." % parts[1]
+		add_news("%s's telegraph line reaches %s." % [company_name, parts[1]], 7)
+		river_changed.emit()
+	elif parts[0] == "bridge":
+		label = "The bridge at the %s is finished. Everyone crosses free and fast." % RiverData.CROSSINGS[parts[1]].name
+		add_news("A new bridge opens at the %s, paid for by %s." % [RiverData.CROSSINGS[parts[1]].name, company_name], 7)
+		river_changed.emit()
+	elif parts[0] == "hq":
+		var info: Dictionary = RiverData.HQ_LEVELS[int(parts[1]) - 1]
+		label = "Your %s is finished! %s" % [str(info.name).to_lower(), info.perk]
+		add_news("%s opens its new %s in %s." % [company_name, str(info.name).to_lower(), TownMap.HOME_NAME], 8)
+		river_changed.emit()
 	else:
 		label = "The %s is restored as a way station. Passing horses get fed there, and bandits keep away." % PROPERTY[parts[1]].name.to_lower()
 	get_tree().call_group("hud", "show_hint", label)
@@ -1124,7 +1325,7 @@ func max_feed() -> int:
 
 
 func max_hired() -> int:
-	return MAX_HIRED + (CompanyData.OFFICE_EXTRA_HIRES if is_built("office") else 0)
+	return MAX_HIRED + (CompanyData.OFFICE_EXTRA_HIRES if is_built("office") else 0) + int(hq_perk("hires", 0.0))
 
 
 ## Way stations that are open (restored), as tile rects.
@@ -1286,6 +1487,7 @@ func gang_open(key: String) -> bool:
 		"outskirts": return has_outskirts
 		"springs": return has_springs
 		"territory": return has_territory
+		"coast": return has_coast
 	return true
 
 
@@ -1352,6 +1554,7 @@ func finish_posse(key: String) -> int:
 	_report_counts[key] = 0
 	gangs_caught[key] = play_time + DangerData.GANG_GONE_TIME
 	var bounty := int(DangerData.GANGS[key].bounty)
+	stat_add("posses")
 	add_money(bounty, "Rewards")
 	add_news("Posse breaks up %s! The Sheriff pays a $%d bounty to %s." % [DangerData.gang_name(key), bounty, company_name], 9)
 	dangers_changed.emit()
@@ -1475,7 +1678,9 @@ const _SAVED_VARS := ["money", "mail_delivered", "parcels_delivered", "freight_d
 	"guaranteed_robbery_at", "has_territory", "has_brakes", "has_team",
 	"company_name", "company_color", "company_logo", "skill_xp", "bought_modes_with_cash",
 	"difficulty", "hardcore", "weather_period", "has_shotgun", "insured_until", "has_lanterns",
-	"has_railroad", "rail_auto", "has_mail_car", "rail_sent", "last_paper_day"]
+	"has_railroad", "rail_auto", "has_mail_car", "rail_sent", "last_paper_day",
+	"has_coast", "has_cabin", "river_sent", "hq_level", "imports_delivered", "last_ship",
+	"challenge", "challenge_state", "tutorial_step", "traveled"]
 
 
 func to_dict() -> Dictionary:
@@ -1491,7 +1696,9 @@ func to_dict() -> Dictionary:
 		"hideouts_known": hideouts_known.duplicate(), "posses": posses.duplicate(), "events": events.duplicate(true),
 		"escorts": escorts.duplicate(), "report_counts": _report_counts.duplicate(),
 		"rail_shipments": rail_shipments.duplicate(true), "rivals": rivals.duplicate(true), "news": news.duplicate(true),
-		"papers": papers.duplicate(true), "day_deliveries": day_deliveries.duplicate()}
+		"papers": papers.duplicate(true), "day_deliveries": day_deliveries.duplicate(),
+		"wires": wires.duplicate(true), "bridges": bridges.duplicate(), "gov_done": gov_done.duplicate(),
+		"achievements": achievements.duplicate(), "stats": stats.duplicate(), "year_marks": year_marks.duplicate()}
 	for v in _SAVED_VARS:
 		d[v] = get(v)
 	return d
@@ -1578,6 +1785,23 @@ func reset() -> void:
 	papers = []
 	last_paper_day = 0
 	day_deliveries = {}
+	has_coast = false
+	has_cabin = false
+	river_sent = 0
+	wires = []
+	bridges = []
+	hq_level = 0
+	gov_done = []
+	imports_delivered = 0
+	last_ship = -1
+	challenge = "free"
+	challenge_state = ""
+	tutorial_step = 0
+	achievements = []
+	stats = {}
+	traveled = 0.0
+	year_marks = {}
+	fresh_start = false
 	_apply_bag()
 
 
@@ -1645,6 +1869,18 @@ func apply_dict(d: Dictionary) -> void:
 		n.weight = int(n.weight)
 	papers = d.get("papers", []).duplicate(true)
 	day_deliveries = d.get("day_deliveries", {}).duplicate()
+	wires = d.get("wires", []).duplicate(true)
+	bridges = d.get("bridges", []).duplicate()
+	gov_done = d.get("gov_done", []).duplicate()
+	achievements = d.get("achievements", []).duplicate()
+	stats = d.get("stats", {}).duplicate()
+	for k in stats:
+		stats[k] = int(stats[k])
+	year_marks = d.get("year_marks", {}).duplicate()
+	if not d.has("tutorial_step"):
+		tutorial_step = -1  # Saves from before the tutorial: they know the ropes.
+	if not ProgressData.CHALLENGES.has(challenge):
+		challenge = "free"
 	if not has_wagon:
 		has_shotgun = false
 	if has_outskirts and outskirts_open_time < 0.0:
@@ -1659,42 +1895,113 @@ func _apply_bag() -> void:
 	bag_letters_only = BAGS[active_bag].letters_only
 
 
-func has_save() -> bool:
-	return FileAccess.file_exists(SAVE_PATH)
+func slot_path(n: int, auto := false) -> String:
+	return "user://depot_slot_%d%s.json" % [n, "_auto" if auto else ""]
 
 
-func write_save(data: Dictionary) -> bool:
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+## Older versions kept one save: it becomes slot 1 (if slot 1 is empty).
+func migrate_old_save() -> void:
+	if FileAccess.file_exists(OLD_SAVE_PATH) and not FileAccess.file_exists(slot_path(1)):
+		DirAccess.rename_absolute(OLD_SAVE_PATH, slot_path(1))
+
+
+func has_save(n := -1, auto := false) -> bool:
+	return FileAccess.file_exists(slot_path(slot if n < 0 else n, auto))
+
+
+## Any save at all, in any slot.
+func has_any_save() -> bool:
+	return not newest_save().is_empty()
+
+
+## Writes this game to its slot (or the slot's autosave file).
+func write_save(data: Dictionary, auto := false) -> bool:
+	var f := FileAccess.open(slot_path(slot, auto), FileAccess.WRITE)
 	if f == null:
 		return false
 	f.store_string(JSON.stringify(data, "\t"))
 	return true
 
 
-func read_save() -> Dictionary:
-	if not has_save():
+func read_save(n := -1, auto := false) -> Dictionary:
+	if not has_save(n, auto):
 		return {}
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(slot_path(slot if n < 0 else n, auto)))
 	return parsed if parsed is Dictionary else {}
 
 
-## Loads the save: restores this state now and the map after the scene reloads.
-func load_game() -> bool:
-	var data := read_save()
+func delete_slot(n: int) -> void:
+	for auto in [false, true]:
+		if FileAccess.file_exists(slot_path(n, auto)):
+			DirAccess.remove_absolute(slot_path(n, auto))
+
+
+## {"slot": n, "auto": bool, "time": unix seconds} of the latest save, or {}.
+func newest_save() -> Dictionary:
+	var best := {}
+	for n in range(1, SLOTS + 1):
+		for auto in [false, true]:
+			var path := slot_path(n, auto)
+			if FileAccess.file_exists(path):
+				var t := FileAccess.get_modified_time(path)
+				if best.is_empty() or t > int(best.time):
+					best = {"slot": n, "auto": auto, "time": t}
+	return best
+
+
+## One line about a save, for the slot lists.
+func save_summary(data: Dictionary) -> String:
+	if data.is_empty():
+		return "Empty"
+	var st: Dictionary = data.get("state", {})
+	var ch: String = st.get("challenge", "free")
+	var d := int(st.get("day", 1))
+	return "%s  ·  Day %d, %d  ·  $%d  ·  %s" % [str(st.get("company_name", CompanyData.DEFAULT_NAME)), d,
+		ProgressData.year_of(d), int(st.get("money", 0)) + int(st.get("bank_balance", 0)),
+		ProgressData.CHALLENGES.get(ch, ProgressData.CHALLENGES.free).name]
+
+
+## Loads a slot (its own save, or its autosave): restores this state now and
+## the map once the game scene starts.
+func load_game(n := -1, auto := false) -> bool:
+	if n < 0:
+		n = slot
+	var data := read_save(n, auto)
 	if data.is_empty() or not data.has("state"):
 		return false
 	apply_dict(data.state)
+	slot = n
 	pending_load = data
-	started = true
 	get_tree().paused = false
 	Engine.time_scale = 1.0
-	get_tree().reload_current_scene()
+	get_tree().change_scene_to_file(MAIN_SCENE)
 	return true
 
 
-func new_game() -> void:
+## The newest save of all, from the title screen.
+func continue_game() -> bool:
+	var best := newest_save()
+	return not best.is_empty() and load_game(int(best.slot), bool(best.auto))
+
+
+## A fresh company in a slot. options: company, difficulty, hardcore, challenge, tutorial.
+func new_game(options := {}) -> void:
 	reset()
+	slot = int(options.get("slot", slot))
+	if str(options.get("company", "")).strip_edges() != "":
+		company_name = str(options.company).strip_edges().left(28)
+	difficulty = str(options.get("difficulty", "normal"))
+	hardcore = bool(options.get("hardcore", false))
+	challenge = str(options.get("challenge", "free"))
+	tutorial_step = 0 if options.get("tutorial", true) else -1
+	fresh_start = true
 	pending_load = {}
-	started = true
+	get_tree().paused = false
 	Engine.time_scale = 1.0
-	get_tree().reload_current_scene()
+	get_tree().change_scene_to_file(MAIN_SCENE)
+
+
+func quit_to_title() -> void:
+	get_tree().paused = false
+	Engine.time_scale = 1.0
+	get_tree().change_scene_to_file(TITLE_SCENE)

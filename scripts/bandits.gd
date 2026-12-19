@@ -147,6 +147,8 @@ func rob(victim: Courier) -> void:
 	var gang := gang_at(victim.position)
 	var gang_label := DangerData.gang_name(gang) if gang != "" else "Bandits"
 	var who := "you" if victim.is_player else victim.courier_name
+	Sound.play("bang")
+	GameState.stat_add("held_up")
 	# A guard may see them off.
 	if is_guarded(victim) and randf() < DangerData.GUARD_DRIVE_OFF:
 		var guard := "shotgun rider" if victim.is_wagon and GameState.has_shotgun else "escort"
@@ -195,6 +197,7 @@ func rob(victim: Courier) -> void:
 			lines.append("%s for the %s ($%d)" % [o.cargo_name().to_lower(), o.destination, o.pay])
 			cargo_lost += o.pay
 	loss = cash_lost + cargo_lost + owed
+	GameState.stat_add("robbed_loss", loss)
 	var body := "%s held %s up out on the trail" % [gang_label, who]
 	if victim.is_wagon:
 		body += " and went through the %s" % GameState.wagon_name().to_lower()

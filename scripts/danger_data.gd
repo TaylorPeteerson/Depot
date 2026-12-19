@@ -75,6 +75,9 @@ const GANGS := {
 		"where": "the north road and the alkali flats", "bounty": 140},
 	"border_riders": {"hideout": Vector2i(262, 210), "name": "Border Riders", "center": Vector2i(270, 198), "radius": 32, "needs": "territory",
 		"where": "the long south road to Fort Halloway", "bounty": 150},
+	# Milestone 9: the coast road.
+	"wreckers": {"hideout": Vector2i(452, 150), "name": "Coast Road Wreckers", "center": Vector2i(438, 150), "radius": 34, "needs": "coast",
+		"where": "the coast road from the Fort down to the Long Ford", "bounty": 180},
 }
 const IN_GANG_AREA := 2.5  ## Robbery chance inside a gang's stretch...
 const OUTSIDE_GANG_AREA := 0.4  ## ...and away from all of them.
@@ -175,6 +178,7 @@ const FRAGILE_DAMAGE := {
 	TownMap.Terrain.TRAIL: 0.003, TownMap.Terrain.FIELD: 0.008, TownMap.Terrain.WATER: 0.02,
 	TownMap.Terrain.FORD: 0.02, TownMap.Terrain.MOUNTAIN: 0.02, TownMap.Terrain.PASS: 0.025,
 	TownMap.Terrain.SAND: 0.015, TownMap.Terrain.BRIDGE: 0.0,
+	TownMap.Terrain.FERRY: 0.005, TownMap.Terrain.SHOAL: 0.03,
 }
 const FRAGILE_WAGON := 0.5  ## A wagon bed is gentler...
 const FRAGILE_HORSE := 1.3  ## ...a trotting horse rougher.

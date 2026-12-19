@@ -12,12 +12,14 @@ config_version=5
 
 config/name="Depot"
 config/description="A frontier mail and shipping tycoon."
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/title.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 config/icon="res://icon.svg"
 
 [autoload]
 
+Settings="*res://scripts/settings.gd"
+Sound="*res://scripts/sound.gd"
 GameState="*res://scripts/game_state.gd"
 
 [display]

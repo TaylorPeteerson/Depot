@@ -6,13 +6,16 @@ extends Node2D
 ##
 ## Until the player is ready to leave town, the camera is kept inside the town.
 
-enum Terrain { GRASS, ROAD, ROUGH, TRAIL, FIELD, WATER, FORD, MOUNTAIN, PASS, SAND, BRIDGE }
+enum Terrain { GRASS, ROAD, ROUGH, TRAIL, FIELD, WATER, FORD, MOUNTAIN, PASS, SAND, BRIDGE, FERRY, SHOAL }
 
 const TILE := 16
 ## The whole territory. The first 300 x 120 tiles are the town, its outskirts
 ## and Copper Springs; the rest opens up with the territory (Milestone 5).
-const MAP_SIZE := Vector2i(420, 240)
+## Milestone 9 adds the river country and the coast to the south and east.
+const MAP_SIZE := Vector2i(540, 264)
 const REGION_SIZE := Vector2i(300, 120)
+## The territory before the river and the coast open (Milestones 5 to 8).
+const TERRITORY_SIZE := Vector2i(420, 240)
 ## Your home town's name. Change it here.
 const HOME_NAME := "Cedar Bend"
 ## Ground is baked into square chunks of this many tiles.
@@ -60,6 +63,8 @@ const WAGON_SPEED_FACTOR := {
 	Terrain.PASS: 0.0,  ## Needs brakes.
 	Terrain.SAND: 0.0,  ## Needs the extra team.
 	Terrain.BRIDGE: 1.9,
+	Terrain.FERRY: RiverData.FERRY_SPEED,
+	Terrain.SHOAL: RiverData.FORD_WAGON,
 }
 ## Wagon speed on the pass with brakes, and on the sand with the extra team.
 const PASS_WITH_BRAKES := 0.6
@@ -78,6 +83,8 @@ const SPEED_FACTOR := {
 	Terrain.PASS: 0.5,  ## Granite Pass: steep, but a horse or walker gets over.
 	Terrain.SAND: 0.6,  ## The alkali flats: hot, soft ground.
 	Terrain.BRIDGE: 1.6,
+	Terrain.FERRY: RiverData.FERRY_SPEED,  ## Waiting for the ferry, then across.
+	Terrain.SHOAL: RiverData.FORD_SPEED,  ## The river's ford: slow, closed at high water.
 }
 
 ## What it costs to build a road over one tile. Missing terrain can't be built on.
@@ -90,6 +97,8 @@ const ROAD_COST := {
 	Terrain.FORD: 25,  ## A bridge.
 	Terrain.ROAD: 0,
 	Terrain.BRIDGE: 0,
+	Terrain.FERRY: 25,
+	Terrain.SHOAL: 25,
 }
 
 const TERRAIN_COLORS := {
@@ -104,6 +113,8 @@ const TERRAIN_COLORS := {
 	Terrain.PASS: [Color("9a8a72"), Color("8a7b65"), Color("ab9b82")],
 	Terrain.SAND: [Color("d6c28c"), Color("c9b37c"), Color("e2d19e")],
 	Terrain.BRIDGE: [Color("8a6a44"), Color("6e5234"), Color("9c7a50")],
+	Terrain.FERRY: [Color("4f7d9a"), Color("47738f"), Color("6a94ad")],
+	Terrain.SHOAL: [Color("8aa49a"), Color("7a9890"), Color("a0b8a8")],
 }
 
 ## Towns of the territory beyond the first two. Buildings sit in two rows on
@@ -153,7 +164,7 @@ const SIGNPOSTS := [
 	[HOME_NAME, Vector2i(125, 57)], [HOME_NAME, Vector2i(67, 57)],
 	["Copper Springs", Vector2i(284, 56)],
 	["Juniper Flats", Vector2i(37, 163)], ["Red Mesa", Vector2i(168, 176)], ["Fort Halloway", Vector2i(353, 52)],
-]
+] + RiverData.SIGNPOSTS
 
 ## Places outside town. Rects are in tiles. Trails are laid from `trail`
 ## (a list of waypoints) and end next to the door.
@@ -241,11 +252,16 @@ func _ready() -> void:
 	GameState.springs_unlocked.connect(_on_area_opened)
 	GameState.outskirts_unlocked.connect(_on_area_opened)
 	GameState.territory_unlocked.connect(_on_area_opened)
+	GameState.coast_unlocked.connect(_on_area_opened)
+	GameState.river_changed.connect(func() -> void:
+		_apply_bridges()
+		queue_redraw())
 	_font = ThemeDB.fallback_font
 	_generate_terrain()
 	_create_buildings()
 	_apply_built_roads()
 	_setup_pathfinding()
+	_apply_bridges()
 	_make_stamps()
 	_bake_visible_chunks()
 	_marks = Node2D.new()
@@ -310,6 +326,8 @@ func town_rect() -> Rect2:
 ## Every town as a dictionary: name, origin, size, pop, post, store, hotel, unlock.
 ## unlock is "" (always), "springs" or "territory".
 func towns() -> Array:
+	if not _towns_cache.is_empty():
+		return _towns_cache
 	var list: Array = [
 		{"name": HOME_NAME, "origin": TOWN_ORIGIN, "size": TOWN_SIZE, "pop": 420, "unlock": "",
 			"post": "Post Office", "store": "General Store", "hotel": "Hotel"},
@@ -320,7 +338,15 @@ func towns() -> Array:
 		var d: Dictionary = t.duplicate()
 		d.unlock = "territory"
 		list.append(d)
+	for t in RiverData.TOWNS:
+		var d: Dictionary = t.duplicate()
+		d.unlock = "coast"
+		list.append(d)
+	_towns_cache = list
 	return list
+
+
+var _towns_cache: Array = []
 
 
 ## Towns the company knows about (their part of the map is open).
@@ -332,6 +358,7 @@ func _unlocked(key: String) -> bool:
 	match key:
 		"springs": return GameState.has_springs
 		"territory": return GameState.has_territory
+		"coast": return GameState.has_coast
 	return true
 
 
@@ -366,8 +393,10 @@ func town_of(b: TownBuilding) -> String:
 func is_unlocked(b: TownBuilding) -> bool:
 	if b == null:
 		return false
-	if b.station and not GameState.has_railroad:
+	if b.station and not station_open(b):
 		return false
+	if b.coast:
+		return GameState.has_coast
 	if b.territory:
 		return GameState.has_territory
 	if b.springs:
@@ -391,6 +420,8 @@ func camera_bounds() -> Rect2:
 	if not GameState.has_outskirts:
 		return town_rect()
 	var area := Rect2(Vector2.ZERO, world_size())
+	if not GameState.has_coast:
+		area.size = Vector2(TERRITORY_SIZE * TILE)
 	if not GameState.has_territory:
 		area.size = Vector2(REGION_SIZE * TILE)
 	if not GameState.has_springs:
@@ -417,10 +448,15 @@ func wagon_factor(t: Terrain) -> float:
 func building_at(pos: Vector2) -> TownBuilding:
 	for b in buildings:
 		if b.world_rect().has_point(pos):
-			if b.station and not GameState.has_railroad:
+			if b.station and not station_open(b):
 				return null  # Not built yet.
 			return b
 	return null
+
+
+## Railroad depots open with the railroad, river landings with the steamboats.
+func station_open(b: TownBuilding) -> bool:
+	return GameState.has_coast if b.landing else GameState.has_railroad
 
 
 func post_office() -> TownBuilding:
@@ -623,8 +659,11 @@ func _generate_terrain() -> void:
 		_set_terrain(SPRINGS_ORIGIN + Vector2i(23, y), Terrain.ROAD)
 		_set_terrain(SPRINGS_ORIGIN + Vector2i(24, y), Terrain.ROAD)
 
+	# Milestone 9: the river and the sea, before the streets and roads.
+	_lay_river()
+
 	# The territory towns' Main Streets.
-	for t in TERRITORY_TOWNS:
+	for t in TERRITORY_TOWNS + RiverData.TOWNS:
 		var street: int = t.origin.y + t.size.y / 2
 		for x in range(t.origin.x + 2, t.origin.x + t.size.x - 2):
 			_set_terrain(Vector2i(x, street), Terrain.ROAD)
@@ -637,10 +676,39 @@ func _generate_terrain() -> void:
 	_lay_trail(STAGE_ROAD)
 	for road in TERRITORY_ROADS:
 		_lay_trail(road)
+	for road in RiverData.ROADS:
+		_crossing_key = road.crossing
+		_lay_trail(road.points)
+	_crossing_key = ""
 
+
+## The Muddy Fork, from the south edge of the map to the sea, and the sea itself.
+func _lay_river() -> void:
+	var w := RiverData.RIVER_WIDTH
+	for i in RiverData.RIVER.size() - 1:
+		var a: Vector2i = RiverData.RIVER[i]
+		var b: Vector2i = RiverData.RIVER[i + 1]
+		var steps := maxi(absi(b.x - a.x), absi(b.y - a.y))
+		for st in steps + 1:
+			var t := float(st) / maxf(steps, 1)
+			var p := Vector2i(roundi(lerpf(a.x, b.x, t)), roundi(lerpf(a.y, b.y, t)))
+			for dy in w:
+				for dx in range(-1, w - 1):
+					_set_terrain(p + Vector2i(dx, dy), Terrain.WATER)
+					_river_tiles[p + Vector2i(dx, dy)] = true
+	for y in MAP_SIZE.y:
+		var edge := RiverData.COAST_X + roundi(1.5 + 1.5 * sin(y * 0.12))
+		for x in range(edge, MAP_SIZE.x):
+			_set_terrain(Vector2i(x, y), Terrain.WATER)
+
+
+var _river_tiles := {}  ## Tiles of the river (not the creek or the sea).
+var _crossing_key := ""  ## Set while laying a road that crosses the river.
+## Crossing key -> tiles of its ferry or ford.
+var crossing_tiles := {}
 
 func _in_territory_town(tile: Vector2i) -> bool:
-	for t in TERRITORY_TOWNS:
+	for t in TERRITORY_TOWNS + RiverData.TOWNS:
 		if Rect2i(t.origin, t.size).has_point(tile):
 			return true
 	return false
@@ -663,8 +731,15 @@ func _lay_trail(points: Array) -> void:
 					match terrain_at(tile):
 						Terrain.ROAD:
 							pass  # Town streets stay streets.
-						Terrain.WATER, Terrain.FORD:
-							_set_terrain(tile, Terrain.FORD)
+						Terrain.WATER, Terrain.FORD, Terrain.FERRY, Terrain.SHOAL:
+							if _crossing_key != "" and _river_tiles.has(tile):
+								var kind: String = RiverData.CROSSINGS[_crossing_key].kind
+								_set_terrain(tile, Terrain.FERRY if kind == "ferry" else Terrain.SHOAL)
+								if not crossing_tiles.has(_crossing_key):
+									crossing_tiles[_crossing_key] = []
+								crossing_tiles[_crossing_key].append(tile)
+							else:
+								_set_terrain(tile, Terrain.FORD)
 						Terrain.MOUNTAIN, Terrain.PASS:
 							_set_terrain(tile, Terrain.PASS)  # The road climbs over.
 						_:
@@ -728,15 +803,17 @@ func _create_buildings() -> void:
 		b.springs = true
 		b.is_post_office = false
 		b.blurb = "In Copper Springs."
-	# The territory towns
-	for t in TERRITORY_TOWNS:
+	# The territory towns, and (Milestone 9) the river town and the port.
+	for t in TERRITORY_TOWNS + RiverData.TOWNS:
 		var street: int = t.origin.y + t.size.y / 2
+		var coast := RiverData.TOWNS.has(t)
 		for entry in t.buildings:
 			var north: bool = entry[3] == "north"
 			var y: int = street - 5 if north else street + 3
 			var r := Rect2i(t.origin.x + entry[1], y, entry[2], 4)
 			var b := _add_building(entry[0], r, "south" if north else "north", entry[4])
 			b.territory = true
+			b.coast = coast
 			b.town_name = t.name
 			b.blurb = "In %s." % t.name
 	# Railroad depots (Milestone 8). They stand from the start but only open
@@ -751,6 +828,15 @@ func _create_buildings() -> void:
 				b.territory = true
 				b.town_name = st.town
 		b.blurb = "The %s depot of the %s." % [st.town, RailData.RAILROAD_NAME]
+	# Steamboat landings on the river (Milestone 9).
+	for st in RiverData.LANDINGS:
+		var b := _add_building(st.name, st.rect, st.door, RiverData.LANDING_COLOR)
+		b.station = true
+		b.landing = true
+		b.territory = true
+		b.coast = true
+		b.town_name = st.town
+		b.blurb = "The %s steamboat landing at %s." % [RiverData.RIVER_NAME, st.town]
 
 
 func _setup_pathfinding() -> void:
@@ -797,6 +883,12 @@ var _closable_tiles: Array[Vector2i] = []  ## Every ford and pass tile, filled o
 func closure_factor(t: int, wagon: bool) -> float:
 	if t == Terrain.FORD and GameState.is_closed("ford"):
 		return DangerData.CLOSED_FACTOR
+	if t == Terrain.SHOAL:
+		match GameState.river_state():
+			"high": return DangerData.CLOSED_FACTOR  # Spring: the river is up.
+			"low": return RiverData.FORD_SPEED_LOW_WATER / RiverData.FORD_SPEED  # Late summer: wade right over.
+		if GameState.is_closed("ford"):
+			return DangerData.CLOSED_FACTOR
 	if t == Terrain.PASS and (GameState.is_closed("pass") or (wagon and GameState.is_closed("pass_wagon"))):
 		return DangerData.CLOSED_FACTOR
 	return 1.0
@@ -808,11 +900,11 @@ func apply_closures() -> void:
 		for y in MAP_SIZE.y:
 			for x in MAP_SIZE.x:
 				var t := terrain_at(Vector2i(x, y))
-				if t == Terrain.FORD or t == Terrain.PASS:
+				if t == Terrain.FORD or t == Terrain.PASS or t == Terrain.SHOAL:
 					_closable_tiles.append(Vector2i(x, y))
 	for tile in _closable_tiles:
 		var t := terrain_at(tile)
-		if t != Terrain.FORD and t != Terrain.PASS:
+		if t != Terrain.FORD and t != Terrain.PASS and t != Terrain.SHOAL:
 			continue  # A road was built over it.
 		if _astar.is_point_solid(tile):
 			continue
@@ -850,6 +942,12 @@ func _make_stamps() -> void:
 			if t == Terrain.BRIDGE:
 				for y in range(3, TILE, 5):
 					img.fill_rect(Rect2i(0, y, TILE, 1), colors[1])  # Planks.
+			elif t == Terrain.FERRY:
+				img.fill_rect(Rect2i(2, 4, TILE - 4, 8), Color("7a5a3a"))  # The ferry's deck and rope.
+				img.fill_rect(Rect2i(0, 7, TILE, 1), Color("d8cfb8"))
+			elif t == Terrain.SHOAL:
+				for k in 3:
+					img.fill_rect(Rect2i(rng.randi_range(1, 11), rng.randi_range(1, 13), 3, 2), Color("b8a888"))  # Stones.
 			elif t == Terrain.MOUNTAIN:
 				var peak := rng.randi_range(4, 11)
 				for row in 6:
@@ -860,7 +958,11 @@ func _make_stamps() -> void:
 
 ## Bakes the ground chunks the camera can reach (more open up later).
 func _bake_visible_chunks() -> void:
-	var area := Rect2i(Vector2i.ZERO, REGION_SIZE if not GameState.has_territory else MAP_SIZE)
+	var area := Rect2i(Vector2i.ZERO, REGION_SIZE)
+	if GameState.has_territory:
+		area.size = TERRITORY_SIZE
+	if GameState.has_coast:
+		area.size = MAP_SIZE
 	for cy in ceili(float(area.end.y) / CHUNK):
 		for cx in ceili(float(area.end.x) / CHUNK):
 			if not _chunks.has(Vector2i(cx, cy)):
@@ -868,7 +970,9 @@ func _bake_visible_chunks() -> void:
 
 
 func _bake_chunk(c: Vector2i) -> void:
-	var img := Image.create(CHUNK * TILE, CHUNK * TILE, false, Image.FORMAT_RGB8)
+	# Chunks at the far edges are cut to the map, so they take less memory.
+	var tiles := (MAP_SIZE - c * CHUNK).min(Vector2i(CHUNK, CHUNK))
+	var img := Image.create(tiles.x * TILE, tiles.y * TILE, false, Image.FORMAT_RGB8)
 	img.fill(Color("2a2118"))
 	var stamp_rect := Rect2i(0, 0, TILE, TILE)
 	for y in range(c.y * CHUNK, mini((c.y + 1) * CHUNK, MAP_SIZE.y)):
@@ -919,7 +1023,7 @@ func road_problem(tile: Vector2i) -> String:
 			Terrain.MOUNTAIN, Terrain.PASS: return "mountains"
 			Terrain.FIELD: return "a farmer's field"
 		return "ground you can't build on"
-	if t != Terrain.WATER and t != Terrain.FORD and _astar.is_point_solid(tile):
+	if not _is_wet(t) and _astar.is_point_solid(tile):
 		return "a building"
 	for key in PROPERTY_RECTS:
 		if (PROPERTY_RECTS[key] as Rect2i).has_point(tile):
@@ -936,7 +1040,7 @@ func _line_seconds(line: Array[Vector2i], as_road: bool) -> Vector2:
 		var step := Vector2(line[i] - line[i - 1]).length() * TILE
 		var t := terrain_at(line[i])
 		if as_road and ROAD_COST.has(t) and t != Terrain.ROAD and t != Terrain.BRIDGE:
-			t = Terrain.BRIDGE if t == Terrain.WATER or t == Terrain.FORD else Terrain.ROAD
+			t = Terrain.BRIDGE if _is_wet(t) else Terrain.ROAD
 		var f: float = SPEED_FACTOR[t]
 		var w := wagon_factor(t)
 		foot += step / (32.0 * f) if f > 0.0 else INF
@@ -977,7 +1081,7 @@ func build_road(plan: Dictionary) -> void:
 		var t := terrain_at(tile)
 		if road_problem(tile) != "" or t == Terrain.ROAD or t == Terrain.BRIDGE:
 			continue
-		var new_t := Terrain.BRIDGE if t == Terrain.WATER or t == Terrain.FORD else Terrain.ROAD
+		var new_t := Terrain.BRIDGE if _is_wet(t) else Terrain.ROAD
 		_set_terrain(tile, new_t)
 		GameState.built_roads.append([tile.x, tile.y, new_t])
 		_astar.set_point_solid(tile, false)
@@ -988,6 +1092,44 @@ func build_road(plan: Dictionary) -> void:
 		_bake_chunk(c)
 	_sign_cache.clear()
 	queue_redraw()
+
+
+static func _is_wet(t: int) -> bool:
+	return t in [Terrain.WATER, Terrain.FORD, Terrain.FERRY, Terrain.SHOAL]
+
+
+## Milestone 9: a finished bridge replaces a ferry or the river's ford.
+func _apply_bridges() -> void:
+	var dirty := {}
+	for key in crossing_tiles:
+		if not GameState.is_bridged(key):
+			continue
+		for tile: Vector2i in crossing_tiles[key]:
+			if terrain_at(tile) == Terrain.BRIDGE:
+				continue
+			_set_terrain(tile, Terrain.BRIDGE)
+			GameState.built_roads.append([tile.x, tile.y, Terrain.BRIDGE])
+			_astar.set_point_solid(tile, false)
+			_astar.set_point_weight_scale(tile, 1.0 / SPEED_FACTOR[Terrain.BRIDGE])
+			_set_wagon_weight(tile)
+			dirty[tile / CHUNK] = true
+	for c in dirty:
+		if _chunks.has(c):
+			_bake_chunk(c)
+	if not dirty.is_empty():
+		_sign_cache.clear()
+		queue_redraw()
+
+
+## Where a crossing is, in world pixels (the middle of its tiles), or Vector2.INF.
+func crossing_position(key: String) -> Vector2:
+	var tiles: Array = crossing_tiles.get(key, [])
+	if tiles.is_empty():
+		return Vector2.INF
+	var sum := Vector2.ZERO
+	for t: Vector2i in tiles:
+		sum += tile_to_world(t)
+	return sum / tiles.size()
 
 
 # --- Signposts --------------------------------------------------------------------
@@ -1036,6 +1178,8 @@ func _draw() -> void:
 	var far := _view_zoom < 0.9  # Zoomed out to see the outskirts.
 	var line := maxf(2.0, 1.5 / _view_zoom)  # Keep outlines visible when zoomed out.
 	_draw_property(far)
+	_draw_headquarters(far)
+	_draw_wires(far)
 	for b in buildings:
 		_draw_building(b, far)
 	if not far:
@@ -1074,7 +1218,7 @@ func _draw_marks() -> void:
 
 
 func _draw_building(b: TownBuilding, far: bool) -> void:
-	if b.station and not GameState.has_railroad:
+	if b.station and not station_open(b):
 		return
 	var r := b.world_rect()
 	# Shadow, walls, roof, door.
@@ -1102,7 +1246,13 @@ func _draw_building(b: TownBuilding, far: bool) -> void:
 		draw_rect(Rect2(c - Vector2(6, 4), Vector2(12, 8)), Color("efe4c4"))
 		draw_line(c - Vector2(6, 4), c, Color("8a7a5a"), 1.0)
 		draw_line(c + Vector2(6, -4), c, Color("8a7a5a"), 1.0)
-	if b.station:
+	if b.landing:
+		# A plank wharf with mooring posts and a stack of cotton bales.
+		draw_rect(Rect2(r.position + Vector2(0, r.size.y - 4), Vector2(r.size.x, 4)), Color("4a3222"))
+		for x in range(int(r.position.x) + 4, int(r.end.x), 16):
+			draw_rect(Rect2(Vector2(x, r.position.y - 3), Vector2(3, 5)), Color("3a2a1a"))
+		draw_rect(Rect2(r.get_center() + Vector2(-6, -3), Vector2(12, 6)), Color("efe4c4"))
+	elif b.station:
 		# A platform roof along the front, and a station clock.
 		draw_rect(Rect2(r.position + Vector2(-3, 0), Vector2(r.size.x + 6, 4)), Color("4a3222"))
 		var c := r.get_center() + Vector2(0, -1)
@@ -1196,6 +1346,93 @@ func _draw_plot_buildings(plot: Rect2, far: bool) -> void:
 		if not far:
 			var text: String = info.name + ("  (building)" if GameState.construction.has("plot:" + key) else "")
 			_draw_label(text, Vector2(r.get_center().x, r.position.y - 3), 7)
+
+
+## Milestone 9: the company headquarters in your home town, bigger at each level.
+func _draw_headquarters(far: bool) -> void:
+	if not GameState.has_territory:
+		return
+	var lot := Rect2(Vector2(RiverData.HQ_RECT.position * TILE), Vector2(RiverData.HQ_RECT.size * TILE))
+	var level := GameState.hq_level
+	var building := GameState.construction.has("hq:%d" % level)
+	if level == 0:
+		draw_rect(lot, Color(1, 1, 1, 0.05))
+		draw_rect(lot, Color("6b4a2b"), false, 1.0)
+		if not far:
+			_draw_label("Headquarters lot  ·  Company menu (P)", Vector2(lot.get_center().x, lot.position.y - 3), 7)
+		return
+	var paint := GameState.company_paint()
+	# Each level is wider and taller: a clapboard office, brick, a grand hall, then a clock tower.
+	var widths := [0.45, 0.65, 0.85, 1.0]
+	var heights := [0.55, 0.7, 0.85, 0.85]
+	var w: float = lot.size.x * widths[level - 1]
+	var h: float = lot.size.y * heights[level - 1]
+	var r := Rect2(Vector2(lot.get_center().x - w / 2.0, lot.end.y - h), Vector2(w, h))
+	var walls := [Color("a08060"), Color("9a4a34"), Color("b8ae94"), Color("c8bfa8")][level - 1] as Color
+	draw_rect(Rect2(r.position + Vector2(3, 3), r.size), Color(0, 0, 0, 0.25))
+	draw_rect(r, walls)
+	draw_rect(Rect2(r.position, Vector2(r.size.x, 8)), paint.darkened(0.25))
+	# Windows in rows.
+	var lit := _was_night
+	for row in range(1, level + 1):
+		var y := r.position.y + 10 + (row - 1) * 14
+		if y + 8 > r.end.y - 12:
+			break
+		for x in range(int(r.position.x) + 8, int(r.end.x) - 8, 14):
+			draw_rect(Rect2(Vector2(x, y), Vector2(6, 8)), Color("ffd27a") if lit else Color("8aa0b0"))
+	draw_rect(Rect2(Vector2(r.get_center().x - 6, r.end.y - 14), Vector2(12, 14)), walls.darkened(0.55))
+	if level >= 3:
+		# Columns either side of the door.
+		for dx in [-12, 9]:
+			draw_rect(Rect2(Vector2(r.get_center().x + dx, r.end.y - 20), Vector2(3, 20)), Color("efe4c4"))
+	if level >= 4:
+		# A clock tower with the company flag.
+		var tower := Rect2(Vector2(r.get_center().x - 9, r.position.y - 26), Vector2(18, 26))
+		draw_rect(tower, walls.darkened(0.1))
+		draw_circle(tower.get_center() + Vector2(0, -3), 5.0, Color("efe4c4"))
+		draw_line(tower.get_center() + Vector2(0, -3), tower.get_center() + Vector2(0, -7), Color("3a2a1a"), 1.0)
+		draw_rect(Rect2(Vector2(tower.get_center().x - 1, tower.position.y - 16), Vector2(2, 16)), Color("4a3520"))
+		draw_rect(Rect2(Vector2(tower.get_center().x + 1, tower.position.y - 16), Vector2(12, 7)), paint)
+	if building:
+		_draw_scaffold(r)
+	var info: Dictionary = RiverData.HQ_LEVELS[level - 1]
+	var text: String = GameState.company_name + "  ·  " + str(info.name).to_lower() + ("  (building)" if building else "")
+	if not far:
+		_draw_label(text, Vector2(lot.get_center().x, r.position.y - (30 if level >= 4 else 4)), 8)
+
+
+## Milestone 9: telegraph lines between towns, poles and wire.
+func _draw_wires(far: bool) -> void:
+	if GameState.wires.is_empty():
+		return
+	var pole := Color("4a3520")
+	var wire := Color(0.15, 0.12, 0.1, 0.8)
+	var lw := maxf(1.0, 1.2 / _view_zoom)
+	for w in GameState.wires:
+		var a := find_building(town_by_name(w.from).get("post", ""))
+		var b := find_building(town_by_name(w.town).get("post", ""))
+		if a == null or b == null:
+			continue
+		var p0 := a.world_rect().get_center() + Vector2(0, -a.world_rect().size.y)
+		var p1 := b.world_rect().get_center() + Vector2(0, -b.world_rect().size.y)
+		var done := GameState.is_wired(w.town)
+		var length := p0.distance_to(p1)
+		var step := 48.0 if not far else 96.0
+		var n := maxi(1, floori(length / step))
+		var built_to := 1.0
+		if not done:
+			var left := float(GameState.construction.get("wire:" + str(w.town), 0.0))
+			built_to = clampf(1.0 - left / RiverData.WIRE_TIME, 0.0, 1.0)
+		var prev := p0
+		for i in range(1, n + 1):
+			var f := float(i) / n
+			if f > built_to + 0.001:
+				break
+			var p := p0.lerp(p1, f)
+			draw_line(prev + Vector2(0, -6), p + Vector2(0, -6), wire, lw)
+			draw_rect(Rect2(p + Vector2(-1, -8), Vector2(2, 10)), pole)
+			draw_rect(Rect2(p + Vector2(-3, -8), Vector2(6, 1)), pole)
+			prev = p
 
 
 func _draw_scaffold(r: Rect2) -> void:

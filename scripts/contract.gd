@@ -25,6 +25,12 @@ var strikes := 0
 var timer := 0.0  ## Seconds until the next shipment is due.
 var pending_id := 0  ## The shipment out right now, or 0.
 var courier := ""  ## Name of the courier who always takes this contract's shipments, or "" for anyone.
+## Milestone 9: a government mail contract (RiverData.GOV_CONTRACTS key), or "".
+var gov_key := ""
+
+
+func is_government() -> bool:
+	return gov_key != ""
 
 
 func is_constant() -> bool:
@@ -71,7 +77,7 @@ func progress_text() -> String:
 func to_dict() -> Dictionary:
 	return {"id": id, "client": client, "title": title, "pickup": pickup, "destination": destination,
 		"size": size, "pay_each": pay_each, "interval": interval, "runs_total": runs_total, "bonus": bonus,
-		"active": active, "runs_done": runs_done, "strikes": strikes, "timer": timer, "pending_id": pending_id, "courier": courier}
+		"active": active, "runs_done": runs_done, "strikes": strikes, "timer": timer, "pending_id": pending_id, "courier": courier, "gov_key": gov_key}
 
 
 static func from_dict(d: Dictionary) -> Contract:
@@ -92,4 +98,5 @@ static func from_dict(d: Dictionary) -> Contract:
 	c.timer = float(d.timer)
 	c.pending_id = int(d.pending_id)
 	c.courier = d.get("courier", "")
+	c.gov_key = d.get("gov_key", "")
 	return c
