@@ -171,9 +171,10 @@ func set_selected_order(order: Order) -> void:
 		_selected_label.text = "Selected: %s. Click the %s on the map (Esc to cancel)." % [order.describe(), order.destination]
 		if order.out_of_town:
 			_selected_label.text += "\nIt's out of town: press M to see the map."
-		var rail: Node = get_tree().get_first_node_in_group("railroad")
-		if rail and rail.rail_problem(order, null) == "":
-			_selected_label.text += "\nOr click the depot in its town to send it by train (fee $%d)." % GameState.rail_fee(order)
+		for line: Node in get_tree().get_nodes_in_group("railroad"):
+			if line.rail_problem(order, null) == "":
+				_selected_label.text += "\nOr click the %s in its town to send it by %s (fee $%d)." % [
+					"depot" if line.line == "rail" else "landing", line.vehicle(), line.fee(order)]
 	_selected_label.visible = order != null
 
 

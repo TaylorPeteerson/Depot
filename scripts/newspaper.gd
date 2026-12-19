@@ -69,6 +69,15 @@ func publish() -> void:
 		var sent := GameState.rail_sent - int(_last_issue().get("rail_sent", GameState.rail_sent))
 		if sent > 0:
 			stories.append({"text": "The trains carried %d shipment%s for %s." % [sent, "" if sent == 1 else "s", GameState.company_name], "weight": 3})
+	# The river (Milestone 9).
+	if GameState.has_coast:
+		var boats: Steamboats = main.steamboats
+		var water := {"high": "high water", "low": "low water, few boats", "normal": "running normally"}[GameState.river_state(to_day)] as String
+		rail += ("  " if rail != "" else "") + "On the %s (%s): steamboats leave Mesa Landing and Port Ransome at %s." % [
+			RiverData.RIVER_NAME, water, boats.departures_text(to_day)]
+		var by_boat := GameState.river_sent - int(_last_issue().get("river_sent", GameState.river_sent))
+		if by_boat > 0:
+			stories.append({"text": "Steamboats carried %d shipment%s for %s." % [by_boat, "" if by_boat == 1 else "s", GameState.company_name], "weight": 3})
 	# The best and worst of your reputation.
 	var best_town := ""
 	for t in GameState.reputation:
@@ -90,7 +99,8 @@ func publish() -> void:
 	headline = headline.replace("..", ".")
 	var issue := {"day": to_day, "number": int(_last_issue().get("number", 0)) + 1,
 		"headline": headline, "stories": stories.map(func(s: Dictionary) -> String: return s.text).slice(0, 7),
-		"weather": weather, "rivals": rival_lines, "rail": rail, "rail_sent": GameState.rail_sent}
+		"weather": weather, "rivals": rival_lines, "rail": rail, "rail_sent": GameState.rail_sent,
+		"river_sent": GameState.river_sent}
 	GameState.papers.append(issue)
 	while GameState.papers.size() > RailData.PAPERS_KEPT:
 		GameState.papers.pop_front()

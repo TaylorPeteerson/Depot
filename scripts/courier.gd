@@ -43,6 +43,8 @@ const LOAD_TERRAIN_MULT := {
 	TownMap.Terrain.PASS: 2.5,
 	TownMap.Terrain.SAND: 2.5,
 	TownMap.Terrain.BRIDGE: 0.5,
+	TownMap.Terrain.FERRY: 0.5,
+	TownMap.Terrain.SHOAL: 2.5,
 }
 const MIN_SPEED_FACTOR := 0.3
 ## Wagons barely notice what they're hauling.
@@ -479,10 +481,11 @@ func _free_for_me(o: Order) -> bool:
 func _claim(order: Order, allow_rail := false) -> void:
 	order_board.remove_order(order)
 	# Milestone 8: working on their own, couriers can send long trips by train.
-	var rail: Node = get_tree().get_first_node_in_group("railroad") if allow_rail else null
-	if rail and rail.should_auto_rail(order, self):
-		rail.route_by_rail(self, order)
-		return
+	if allow_rail:
+		for rail: Node in get_tree().get_nodes_in_group("railroad"):
+			if rail.should_auto_rail(order, self):
+				rail.route_by_rail(self, order)
+				return
 	assign(order, town_map.find_building(order.pickup), town_map.find_building(order.destination))
 
 

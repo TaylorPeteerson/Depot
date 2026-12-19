@@ -25,6 +25,57 @@ var _track: Node2D  ## The track, drawn behind the trains and only redrawn on zo
 var _track_scale := -1.0
 
 
+## Which line this is ("rail" or "river"). Shipments on it carry this key.
+var line := "rail"
+
+
+# --- What kind of line: overridden by the steamboats (Milestone 9) ------------
+
+func stations() -> Array:
+	return RailData.STATIONS
+
+
+func track() -> Array:
+	return RailData.TRACK
+
+
+func line_speed() -> float:
+	return RailData.TRAIN_SPEED
+
+
+func dwell() -> float:
+	return RailData.DWELL
+
+
+## Hours of the day boats or trains leave each end of the line, on `for_day`.
+func departures_on(_for_day: int) -> Array:
+	return RailData.DEPARTURES
+
+
+func is_open() -> bool:
+	return GameState.has_railroad
+
+
+func fee(order: Order) -> int:
+	return GameState.rail_fee(order)
+
+
+func vehicle() -> String:
+	return "train"
+
+
+func auto_enabled() -> bool:
+	return GameState.rail_auto
+
+
+func arrival_section() -> String:
+	return OrderBoard.SECTION_RAIL
+
+
+func ledger_category() -> String:
+	return "Railroad"
+
+
 func _ready() -> void:
 	add_to_group("railroad")
 	_build_track()
@@ -35,21 +86,23 @@ func _ready() -> void:
 	_track.draw.connect(_draw_track)
 	GameState.railroad_unlocked.connect(queue_redraw)
 	GameState.company_changed.connect(queue_redraw)
+	_track.queue_redraw()
 
 
 func _build_track() -> void:
 	var total := 0.0
-	for i in RailData.TRACK.size():
-		var p := TownMap.tile_to_world(RailData.TRACK[i])
+	var points := track()
+	for i in points.size():
+		var p := TownMap.tile_to_world(points[i])
 		if i > 0:
 			total += p.distance_to(_points[i - 1]) / TownMap.TILE
 		_points.append(p)
 		_dist.append(total)
-	for st in RailData.STATIONS:
+	for st in stations():
 		var r: Rect2i = st.rect
 		_station_at.append(_project(Vector2(r.get_center() * TownMap.TILE)))
 	for dir in 2:
-		var order: Array = range(RailData.STATIONS.size())
+		var order: Array = range(stations().size())
 		if dir == 1:
 			order.reverse()
 		var start: float = _station_at[order[0]]
@@ -57,9 +110,9 @@ func _build_track() -> void:
 		var last := start
 		for k in order.size():
 			var i: int = order[k]
-			t += absf(_station_at[i] - last) / RailData.TRAIN_SPEED
+			t += absf(_station_at[i] - last) / line_speed()
 			last = _station_at[i]
-			var leave := t + (RailData.DWELL if k > 0 and k < order.size() - 1 else 0.0)
+			var leave := t + (dwell() if k > 0 and k < order.size() - 1 else 0.0)
 			_runs[dir].append({"station": i, "arrive": t, "leave": leave})
 			t = leave
 		_trip_time = t
@@ -92,16 +145,24 @@ func _at(d: float) -> Array:
 # --- Depots and the timetable -------------------------------------------------------
 
 func station_index(station_name: String) -> int:
-	for i in RailData.STATIONS.size():
-		if RailData.STATIONS[i].name == station_name:
+	var list := stations()
+	for i in list.size():
+		if list[i].name == station_name:
 			return i
 	return -1
 
 
-## The depot building in a town, or null.
+## True if this line stops at that building.
+func serves(b: TownBuilding) -> bool:
+	return b != null and station_index(b.name) >= 0
+
+
+## The depot (or landing) in a town, or null.
 func depot_in(town: String) -> TownBuilding:
-	var st := RailData.station_in(town)
-	return town_map.find_building(st.name) if not st.is_empty() else null
+	for st in stations():
+		if st.town == town:
+			return town_map.find_building(st.name)
+	return null
 
 
 func trip_hours() -> float:
@@ -125,7 +186,7 @@ func next_train(from_station: int, to_station: int, after: float) -> Dictionary:
 	var b := _offsets(dir, to_station)
 	var first_day := floori(after / GameState.DAY_LENGTH) - 1
 	for dd in 4:
-		for h in RailData.DEPARTURES:
+		for h in departures_on(first_day + dd + 1):
 			var set_off: float = (first_day + dd) * GameState.DAY_LENGTH + h * GameState.DAY_LENGTH / 24.0
 			var leave: float = set_off + float(a.leave)
 			if leave >= after:
@@ -142,7 +203,7 @@ func departures_from(station: int, dir: int, count: int) -> Array:
 	var now := GameState.abs_seconds()
 	var first_day := floori(now / GameState.DAY_LENGTH) - 1
 	for dd in 4:
-		for h in RailData.DEPARTURES:
+		for h in departures_on(first_day + dd + 1):
 			var set_off: float = (first_day + dd) * GameState.DAY_LENGTH + h * GameState.DAY_LENGTH / 24.0
 			var leave: float = set_off + float(a.leave)
 			if leave >= now:
@@ -159,7 +220,7 @@ func is_last_stop(station: int, dir: int) -> bool:
 
 ## "Eastbound to Juniper Flats"-style name of a direction.
 func direction_name(dir: int) -> String:
-	var last: Dictionary = RailData.STATIONS[_runs[dir][-1].station]
+	var last: Dictionary = stations()[_runs[dir][-1].station]
 	return "towards %s" % last.town
 
 
@@ -167,7 +228,7 @@ func direction_name(dir: int) -> String:
 func timetable(dir: int) -> Array:
 	var out: Array = []
 	for s in _runs[dir]:
-		out.append([RailData.STATIONS[s.station].name, float(s.leave) / GameState.DAY_LENGTH * 24.0 * 60.0])
+		out.append([stations()[s.station].name, float(s.leave) / GameState.DAY_LENGTH * 24.0 * 60.0])
 	return out
 
 
@@ -175,12 +236,12 @@ func timetable(dir: int) -> Array:
 
 ## Why an order can't go by train from this depot, or "" if it can.
 func rail_problem(order: Order, depot: TownBuilding) -> String:
-	if not GameState.has_railroad:
-		return "the railroad hasn't come yet"
+	if not is_open():
+		return "the %s hasn't come yet" % ("railroad" if line == "rail" else "steamboat line")
 	if order.rail_stage != 0:
-		return "it has already been on a train"
+		return "it has already been on a %s" % ("train" if order.rail_line() == "rail" else "boat")
 	if order.is_telegram() or order.is_passenger() or order.is_payment():
-		return "trains only carry mail, parcels, freight and strongboxes for you"
+		return "%ss only carry mail, parcels, freight and strongboxes for you" % vehicle()
 	if order.special == "cod":
 		return "cash on delivery has to be handed over by your own courier"
 	var pickup := town_map.find_building(order.pickup)
@@ -194,9 +255,9 @@ func rail_problem(order: Order, depot: TownBuilding) -> String:
 	if from_town == to_town:
 		return "it stays in %s" % from_town
 	if depot and town_map.town_of(depot) != from_town:
-		return "it's picked up in %s, so it boards the train at the %s depot" % [from_town, from_town]
+		return "it's picked up in %s, so it boards the %s in %s" % [from_town, vehicle(), from_town]
 	if depot_in(from_town) == null or depot_in(to_town) == null:
-		return "the railroad doesn't reach %s" % (to_town if depot_in(to_town) == null else from_town)
+		return "the %s doesn't reach %s" % ["railroad" if line == "rail" else "river", to_town if depot_in(to_town) == null else from_town]
 	return ""
 
 
@@ -204,7 +265,7 @@ func rail_problem(order: Order, depot: TownBuilding) -> String:
 ## when the train (with the walk to the depot, the wait, and the last stretch
 ## from the far depot) beats carrying it all the way by a good margin.
 func should_auto_rail(order: Order, c: Courier) -> bool:
-	if not GameState.rail_auto or order.is_freight() or rail_problem(order, null) != "":
+	if not auto_enabled() or order.is_freight() or rail_problem(order, null) != "":
 		return false
 	var p := town_map.find_building(order.pickup)
 	var d := town_map.find_building(order.destination)
@@ -231,6 +292,7 @@ func route_by_rail(c: Courier, order: Order) -> void:
 	var from_depot := depot_in(town_map.town_of(town_map.find_building(order.pickup)))
 	var to_depot := depot_in(town_map.town_of(town_map.find_building(order.destination)))
 	order.rail_stage = 1
+	order.rail_line_key = line
 	order.rail_from = from_depot.name
 	order.rail_to = to_depot.name
 	c.assign(order, town_map.find_building(order.pickup), from_depot)
@@ -238,26 +300,30 @@ func route_by_rail(c: Courier, order: Order) -> void:
 
 ## A courier handed the order over at the depot: pay the fee, put it on the next train.
 func consign(order: Order) -> String:
-	var fee := GameState.rail_fee(order)
-	GameState.pay_bill(fee, "Railroad")
+	var cost := fee(order)
+	GameState.pay_bill(cost, ledger_category())
 	var train := next_train(station_index(order.rail_from), station_index(order.rail_to), GameState.abs_seconds())
 	if train.is_empty():
 		return ""
 	order.rail_stage = 2
 	order.origin = order.pickup
 	GameState.rail_shipments.append({"order": order.to_dict(), "to": order.rail_to, "from": order.rail_from,
-		"depart": train.depart, "arrive": train.arrive})
+		"depart": train.depart, "arrive": train.arrive, "line": line})
+	_count_sent(order)
+	GameState.railroad_changed.emit()
+	return "Handed to the %s: the %s %s takes the %s to the %s (arrives %s). Fee $%d." % [
+		order.rail_from, GameState.abs_time_text(train.depart, false), vehicle(), order.cargo_name().to_lower(), order.rail_to,
+		GameState.abs_time_text(train.arrive), cost]
+
+
+func _count_sent(order: Order) -> void:
 	GameState.rail_sent += 1
 	if GameState.rail_sent == 1:
 		GameState.add_news("%s sends its first shipment by rail, from the %s to the %s." % [GameState.company_name, order.rail_from, order.rail_to], 6)
-	GameState.railroad_changed.emit()
-	return "Handed to the %s: the %s train takes the %s to the %s (arrives %s). Rail fee $%d." % [
-		order.rail_from, GameState.abs_time_text(train.depart, false), order.cargo_name().to_lower(), order.rail_to,
-		GameState.abs_time_text(train.arrive), fee]
 
 
 func _process(delta: float) -> void:
-	if not GameState.has_railroad:
+	if not is_open():
 		return
 	if _scale() != _track_scale:
 		_track_scale = _scale()
@@ -269,7 +335,8 @@ func _process(delta: float) -> void:
 		return
 	_check = 0.0
 	var now := GameState.abs_seconds()
-	var arrived := GameState.rail_shipments.filter(func(s: Dictionary) -> bool: return float(s.arrive) <= now)
+	var arrived := GameState.rail_shipments.filter(func(s: Dictionary) -> bool:
+		return float(s.arrive) <= now and str(s.get("line", "rail")) == line)
 	if arrived.is_empty():
 		return
 	var lines: Array[String] = []
@@ -279,25 +346,29 @@ func _process(delta: float) -> void:
 		o.pickup = s.to
 		o.rail_stage = 2
 		o.created = GameState.play_time  # It's just come in: a fresh wait starts.
-		o.section = OrderBoard.SECTION_RAIL
+		o.section = arrival_section()
 		main.order_board.reserve_id(o.id)
 		main.order_board.orders.append(o)
 		lines.append("%s for the %s" % [o.cargo_name().to_lower(), o.destination])
 	main.order_board.orders_changed.emit(main.order_board.orders)
 	GameState.railroad_changed.emit()
-	main.hud.show_hint("Off the train: %s. Waiting at the depot for a courier (Orders, \"Off the train\")." % ", ".join(lines))
+	main.hud.show_hint(_arrival_hint(", ".join(lines)))
+
+
+func _arrival_hint(what: String) -> String:
+	return "Off the train: %s. Waiting at the depot for a courier (Orders, \"Off the train\")." % what
 
 
 # --- Drawing -------------------------------------------------------------------------
 
 func _draw() -> void:
-	if not GameState.has_railroad:
+	if not is_open():
 		return
 	var view := _view_rect()
 	var now := GameState.abs_seconds()
 	var first_day := floori(now / GameState.DAY_LENGTH) - 1
 	for dd in 3:
-		for h in RailData.DEPARTURES:
+		for h in departures_on(first_day + dd + 1):
 			var set_off: float = (first_day + dd) * GameState.DAY_LENGTH + h * GameState.DAY_LENGTH / 24.0
 			var e := now - set_off
 			if e < 0.0 or e > _trip_time:
@@ -336,7 +407,7 @@ func _scale() -> float:
 
 
 func _draw_track() -> void:
-	if not GameState.has_railroad:
+	if not is_open():
 		return
 	var tie := Color("5a4030")
 	var rail := Color("9a9a9a")

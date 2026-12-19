@@ -23,6 +23,7 @@ var dangers: Dangers  ## Weather, seasons, territory events, posses.
 var wildlife: Wildlife
 var weather_fx: WeatherFX
 var railroad: Railroad  ## Milestone 8: track, trains and orders sent by rail.
+var steamboats: Steamboats  ## Milestone 9: steamboats on the river, ships at the port.
 var rivals: Rivals
 var newspaper: Newspaper
 var night: CanvasModulate  ## Tints the map darker at night.
@@ -77,6 +78,12 @@ func _ready() -> void:
 	railroad.town_map = town_map
 	town_map.add_child(railroad)
 	town_map.move_child(railroad, town_map.fog.get_index())  # Under the fog.
+	steamboats = Steamboats.new()
+	steamboats.name = "Steamboats"
+	steamboats.main = self
+	steamboats.town_map = town_map
+	town_map.add_child(steamboats)
+	town_map.move_child(steamboats, town_map.fog.get_index())
 	rivals = Rivals.new()
 	rivals.name = "Rivals"
 	rivals.main = self
@@ -121,6 +128,7 @@ func _ready() -> void:
 	order_board.order_gave_up.connect(_on_order_gave_up)
 	GameState.wagon_changed.connect(_on_wagon_changed)
 	GameState.railroad_unlocked.connect(_on_railroad_unlocked)
+	GameState.coast_unlocked.connect(_on_coast_unlocked)
 	hud.paper_requested.connect(open_newspaper)
 
 	player_courier.order_board = order_board
@@ -167,6 +175,7 @@ func _process(delta: float) -> void:
 	_fog_timer += delta
 	if _fog_timer >= 0.2:
 		_fog_timer = 0.0
+		_check_ferries()
 		for c in couriers:
 			var sight := 6.0 if c.mount() == "" else 8.0
 			if c.trait_key == "scout":
@@ -252,6 +261,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				GameState.unlock_springs()
 				GameState.unlock_territory()
 				GameState.unlock_railroad()
+				GameState.unlock_coast()
 				if not GameState.has_bank_account:
 					GameState.has_bank_account = true
 				GameState.bank_balance += 6000
@@ -525,7 +535,7 @@ func wages_per_minute() -> int:
 	var total := GameState.guard_wages()
 	for c in couriers:
 		total += c.wage()
-	return total
+	return roundi(total * GameState.hq_perk("wages", 1.0))
 
 
 func _pay_wages(delta: float) -> void:
@@ -584,6 +594,10 @@ func _on_map_clicked(world_pos: Vector2) -> void:
 		return
 	var building := town_map.building_at(world_pos)
 	if building == null:
+		var hq := Rect2(Vector2(RiverData.HQ_RECT.position * TownMap.TILE), Vector2(RiverData.HQ_RECT.size * TownMap.TILE))
+		if GameState.has_territory and hq.has_point(world_pos) and _edit_courier == null and selected_order == null:
+			open_company_menu("HQ")
+			return
 		if _edit_courier == null and selected_order == null and selected_courier:
 			_move_courier(selected_courier, world_pos)
 		return
@@ -596,11 +610,12 @@ func _on_map_clicked(world_pos: Vector2) -> void:
 	var order := selected_order
 	var c := selected_courier
 	if building.station and building.name != order.destination and building.name != order.pickup:
-		# Milestone 8: click a depot to send the order by train.
-		var why := railroad.rail_problem(order, building)
+		# Milestone 8: click a depot to send the order by train (or, Milestone 9, a landing for the steamboat).
+		var line := line_for(building)
+		var why := line.rail_problem(order, building)
 		if why != "":
-			hud.show_hint("That can't go by train: %s." % why)
-		elif give_order_by_rail(c, order) and Input.is_key_pressed(KEY_SHIFT):
+			hud.show_hint("That can't go by %s: %s." % [line.vehicle(), why])
+		elif give_order_by_rail(c, order, line) and Input.is_key_pressed(KEY_SHIFT):
 			hud.toggle_orders(true)
 		return
 	if building.name != order.destination:
@@ -655,8 +670,19 @@ func give_order(c: Courier, order: Order, quiet := false) -> bool:
 	return true
 
 
-## Gives an order to a courier to take to the depot, for the next train.
-func give_order_by_rail(c: Courier, order: Order) -> bool:
+## The railroad or the steamboat line that stops at this depot or landing.
+func line_for(b: TownBuilding) -> Railroad:
+	return steamboats if b != null and b.landing else railroad
+
+
+func line_named(key: String) -> Railroad:
+	return steamboats if key == "river" else railroad
+
+
+## Gives an order to a courier to take to the depot, for the next train (or boat).
+func give_order_by_rail(c: Courier, order: Order, line: Railroad = null) -> bool:
+	if line == null:
+		line = railroad
 	var why := c.why_cant_carry(order)
 	if why != "":
 		hud.show_hint("%s can't take that: %s." % [c.courier_name, why])
@@ -665,11 +691,11 @@ func give_order_by_rail(c: Courier, order: Order) -> bool:
 		hud.show_hint("Not enough room (%d/%d %s used). Deliver something first." % [c.used_space(), c.capacity(), c.unit()])
 		return false
 	order_board.remove_order(order)
-	railroad.route_by_rail(c, order)
+	line.route_by_rail(c, order)
 	if selected_order == order:
 		_select_order(null)
-	hud.show_hint("%s will take it to the %s for the train to the %s (rail fee about $%d)." % [
-		c.courier_name, order.rail_from, order.rail_to, GameState.rail_fee(order)])
+	hud.show_hint("%s will take it to the %s for the %s to the %s (fee about $%d)." % [
+		c.courier_name, order.rail_from, line.vehicle(), order.rail_to, line.fee(order)])
 	return true
 
 
@@ -787,7 +813,7 @@ func _show_overlays_for(c: Courier) -> void:
 func _on_delivered(order: Order, courier: Courier = null) -> void:
 	if order.rail_stage == 1:
 		# Milestone 8: handed over at the depot, not delivered yet.
-		hud.show_hint(railroad.consign(order))
+		hud.show_hint(line_named(order.rail_line()).consign(order))
 		return
 	if order.is_payment():
 		var fee := DangerData.COD_FEE_BASE + roundi(order.cod_amount * DangerData.COD_FEE_SHARE)
@@ -1041,6 +1067,46 @@ func _on_railroad_unlocked() -> void:
 		+ "Orders left waiting too long in their towns may go to them. Beat them, and their offices may come up for sale "
 		+ "(Company menu, Rivals).\n\n"
 		+ "Respectfully,\nThe Superintendent, %s" % RailData.RAILROAD_NAME)
+
+
+## Milestone 9: couriers pay the ferryman as they roll onto a ferry.
+var _on_ferry := {}
+
+
+func _check_ferries() -> void:
+	if not GameState.has_coast:
+		return
+	for c in couriers:
+		var t := town_map.terrain_at(TownMap.world_to_tile(c.position))
+		var aboard := t == TownMap.Terrain.FERRY
+		if aboard and not _on_ferry.get(c, false):
+			var fare := RiverData.FERRY_FEE_WAGON if c.is_wagon else RiverData.FERRY_FEE
+			GameState.pay_bill(fare, "Ferries")
+			if c == selected_courier:
+				hud.show_hint("%s pays the ferryman $%d to cross the %s." % [c.courier_name, fare, RiverData.RIVER_NAME])
+		_on_ferry[c] = aboard
+
+
+func _on_coast_unlocked() -> void:
+	camera.refresh_bounds()
+	town_map.queue_redraw()
+	hud.show_letter(
+		"A letter from the %s" % RiverData.PACKET_COMPANY,
+		"Dear Sir or Madam,\n\nYour company's name is known from Juniper Flats to the Fort. We write to say that our "
+		+ "steamboats now run the %s, from Mesa Landing below Red Mesa, past the new river town of Cottonwood, " % RiverData.RIVER_NAME
+		+ "all the way down to the sea at Port Ransome.\n\n"
+		+ "Send your mail, parcels, freight and strongboxes by boat just as you would by train: select an order and click "
+		+ "the landing in its town. Our fees are lower than the railroad's, but boats are slower, and the river keeps its "
+		+ "own timetable: plenty of boats at high water in spring, only a couple at low water in late summer, and few in winter.\n\n"
+		+ "To reach Cottonwood by road, take the ferry south from the Red Mesa road. The coast road from Fort Halloway "
+		+ "wades the Long Ford, which is impassable at spring high water. A bridge would fix both, for a price.\n\n"
+		+ "Ships from back East put in at Port Ransome twice a day with imported goods for every store in the territory. "
+		+ "And your home Telegraph Office can now string telegraph lines to other towns. Towns on the wire send more work, "
+		+ "and the Territorial Post only gives its government mail contracts to companies wired into the towns on the route.\n\n"
+		+ "Respectfully,\nThe Agent, %s" % RiverData.PACKET_COMPANY)
+	for i in 2:
+		order_board.spawn_river()
+	order_board.spawn_territory()
 
 
 func open_contracts() -> void:

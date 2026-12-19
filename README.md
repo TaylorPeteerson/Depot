@@ -239,6 +239,40 @@ See `GAME_DESIGN.md` in the project files for the full design.
   - **The newspaper** (N or the Paper button): The Frontier Gazette comes out every morning with
     headlines about your company, the rivals, robberies, posses, territory events, the railroad
     timetable and the weather. The last week of issues is kept.
+- **Milestone 9, rivers and the coast:**
+  - **Unlock:** once the railroad runs, after 60 deliveries (all told) into Juniper Flats, Red Mesa
+    and Fort Halloway, a letter comes from the Muddy Fork Packet Company. The map grows south and
+    east: the **Muddy Fork** river, the river town of **Cottonwood** (pop. 150) and **Port Ransome**
+    (pop. 820) on the coast.
+  - **Steamboats** run the river from **Mesa Landing** (below Red Mesa) past **Cottonwood Landing**
+    to the **Port Wharf**, about 2-3 hours end to end. Send orders by boat just like by train:
+    select an order and click the **landing** in its town. Fees are lower than the railroad's (18%,
+    freight 20%), and a **company cabin** ($1,200, at any landing) halves them. Off-the-boat orders
+    wait under "Off the boat". Automatic couriers use boats on their own for long trips too.
+  - **The river's seasons:** high water in spring (boats at 6, 9, 12, 3 and 6), normal in summer
+    and autumn (four a day), **low water in the last 2 days of summer** (only 8 AM and 2 PM), and
+    ice in winter (9 AM and 3 PM). The landing menu shows today's boats.
+  - **Crossings:** the road south to Cottonwood crosses on the **Cottonwood Ferry** ($2 a crossing,
+    $5 for a wagon, slow). The coast road from Fort Halloway wades the **Long Ford**: free but slow,
+    nearly impassable at spring high water, quick at late-summer low water. Pay for a **bridge** at
+    either (ferry $1,800, ford $2,400; at any landing or Company menu, Property).
+  - **Imported goods:** ships from back East put in at Port Ransome at 7 AM and 3 PM, with 2-3
+    crates of imported goods at the Customs House for stores all over the territory. They pay 2.2x.
+    Freight if you have a cargo wagon, otherwise big parcels.
+  - **Telegraph lines** (home Telegraph Office): string a line to any known town from the nearest
+    town already on the wire ($150 + $45 a mile, 2 minutes to build; drawn as poles on the map).
+    Towns on the wire send twice as many orders, wait 50% longer before giving up, and wire
+    telegrams of their own (run from that town's post office to someone in town).
+  - **Government mail contracts** (Contracts menu, top): the Territorial Mail Route (Cedar Bend to
+    the Fort), the Southern Mail Route (Juniper Flats to Red Mesa), Army Dispatches (strongboxes,
+    the Fort to the port) and the Coast Mail Contract (Cedar Bend to Port Ransome). Each needs a
+    telegraph line to both towns and Good reputation (60+) in each. 8-10 shipments at $120-300
+    each, then a $2,000-5,000 bonus. One at a time; they don't count toward your contract limit.
+  - **Company headquarters** (Company menu, **HQ** tab; the lot north of Main Street in Cedar
+    Bend): four levels that need the company to have grown (deliveries, branches, telegraph lines, a
+    government contract) and give lasting perks: more orders and a courier slot, 10% cheaper wages,
+    25% faster reputation, then 10% more pay on every delivery. The building grows on the map.
+  - A new gang, the **Coast Road Wreckers**, works the coast road.
 - **Saving:** the **Game** button (top bar) saves, loads or starts a new game.
   **Ctrl+S** saves. The game autosaves every 3 in-game minutes and when you quit.
   When there's a save, the game asks at start-up whether to continue.
@@ -247,7 +281,7 @@ See `GAME_DESIGN.md` in the project files for the full design.
 
 ### Testing shortcuts (only when run from the Godot editor)
 
-- **F6**: unlock everything: the whole territory and the railroad, a bank account with $6,000 and $1,000 cash,
+- **F6**: unlock everything: the whole territory, the railroad, the river and the coast, a bank account with $6,000 and $1,000 cash,
   10 of each material, 6 skill points, and every plot and old building (unbuilt). It also
   finishes any building work in progress, so press it again after you start building.
 - **F5**: print the newspaper now and open it
@@ -283,6 +317,8 @@ See `GAME_DESIGN.md` in the project files for the full design.
 | `scripts/rail_data.gd` | Milestone 8 data: the track, depots, timetable, rail fees, rivals and the newspaper |
 | `scripts/railroad.gd` | The railroad: draws the track and trains, works out the timetable, carries orders between depots |
 | `scripts/rivals.gd` | Rival mail companies: their offices, taking orders and contracts, buyouts |
+| `scripts/river_data.gd` | Milestone 9 data: the river, landings, boat timetables, crossings, the new towns, imports, telegraph lines, government contracts, headquarters |
+| `scripts/steamboats.gd` | Steamboats on the river (built on the railroad code) and ships bringing imported goods to the port |
 | `scripts/newspaper.gd` | Puts together the morning paper from the day's news |
 | `scripts/newspaper_menu.gd` | The newspaper window, with the last week of issues |
 | `scripts/game_menu.gd` | Save, load, new game, and the "welcome back" screen |

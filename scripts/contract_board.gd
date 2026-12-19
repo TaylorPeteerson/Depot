@@ -24,6 +24,7 @@ func _ready() -> void:
 	GameState.outskirts_unlocked.connect(_fill_offers)
 	GameState.springs_unlocked.connect(_fill_offers)
 	GameState.territory_unlocked.connect(_fill_offers)
+	GameState.coast_unlocked.connect(_fill_offers)
 	GameState.wagon_changed.connect(_on_wagon_changed)
 	if GameState.has_outskirts:
 		_fill_offers()
@@ -47,8 +48,68 @@ func offers() -> Array[Contract]:
 	return contracts.filter(func(c: Contract) -> bool: return not c.active)
 
 
+## Running contracts (government ones included).
 func active_contracts() -> Array[Contract]:
 	return contracts.filter(func(c: Contract) -> bool: return c.active)
+
+
+## Running contracts that count toward the limit (government ones don't).
+func private_contracts() -> Array[Contract]:
+	return contracts.filter(func(c: Contract) -> bool: return c.active and not c.is_government())
+
+
+# --- Milestone 9: government mail contracts ----------------------------------------
+
+func government_contract() -> Contract:
+	for c in contracts:
+		if c.is_government():
+			return c
+	return null
+
+
+## What's still needed before the Territorial Post offers this contract: [] if ready.
+func gov_missing(key: String) -> Array[String]:
+	var g: Dictionary = RiverData.GOV_CONTRACTS[key]
+	var out: Array[String] = []
+	if not GameState.has_coast:
+		out.append("the river and the coast opened up")
+		return out
+	for town: String in g.towns:
+		if not GameState.is_wired(town):
+			out.append("a telegraph line to %s" % town)
+	for town: String in g.towns:
+		if GameState.rep(town) < RiverData.GOV_REP:
+			out.append("Good reputation in %s (%d now)" % [town, roundi(GameState.rep(town))])
+	if str(g.get("size", "")) == "valuable" and not GameState.company_could_carry(Order.new(0, "", "", 0, Order.Size.VALUABLE)):
+		out.append("a horse or a cargo wagon for strongboxes")
+	return out
+
+
+func accept_government(key: String) -> bool:
+	if government_contract() != null or GameState.gov_done.has(key) or not gov_missing(key).is_empty():
+		return false
+	var g: Dictionary = RiverData.GOV_CONTRACTS[key]
+	var c := Contract.new()
+	c.id = _next_id
+	_next_id += 1
+	c.gov_key = key
+	c.client = "Territorial Post"
+	c.title = g.title
+	c.pickup = g.pickup
+	c.destination = g.destination
+	c.size = Order.Size.VALUABLE if str(g.get("size", "")) == "valuable" else Order.Size.SACK
+	c.pay_each = int(g.pay)
+	c.interval = float(g.interval)
+	c.runs_total = int(g.runs)
+	c.bonus = int(g.bonus)
+	contracts.append(c)
+	c.active = true
+	c.timer = c.interval
+	_ship(c)
+	GameState.add_news("The Territorial Post awards %s the %s!" % [GameState.company_name, c.title], 9)
+	_hint("Government contract signed: %s. Shipments show under \"Government mail\" in your orders." % c.title)
+	changed.emit()
+	return true
 
 
 func _process(delta: float) -> void:
@@ -79,7 +140,7 @@ func _process(delta: float) -> void:
 
 
 func accept(c: Contract) -> bool:
-	if c.active or active_contracts().size() >= max_active():
+	if c.active or private_contracts().size() >= max_active():
 		return false
 	c.active = true
 	c.timer = c.interval
@@ -110,7 +171,8 @@ func _ship(c: Contract) -> void:
 			GameState.change_rep(client_town(c), CompanyData.REP_STRIKE)
 		changed.emit()
 		return
-	var o := order_board.add_contract_order(c.id, c.pickup, c.destination, c.size, c.pay_each)
+	var section := OrderBoard.SECTION_GOV if c.is_government() else OrderBoard.SECTION_CONTRACT
+	var o := order_board.add_contract_order(c.id, c.pickup, c.destination, c.size, c.pay_each, section)
 	if o:
 		c.pending_id = o.id
 		try_assign(c)
@@ -147,10 +209,19 @@ func on_delivered(order: Order) -> void:
 			if c.pending_id == order.id:
 				c.pending_id = 0
 			c.runs_done += 1
+			if c.is_government():
+				for town: String in RiverData.GOV_CONTRACTS[c.gov_key].towns:
+					GameState.change_rep(town, RiverData.REP_GOV_SHIPMENT)
 			if not c.is_constant() and c.runs_done >= c.runs_total:
 				GameState.add_money(c.bonus, "Contracts")
 				GameState.change_rep(client_town(c), CompanyData.REP_CONTRACT_DONE)
 				_hint("Contract finished for the %s! Bonus +$%d" % [c.client, c.bonus])
+				if c.is_government():
+					GameState.gov_done.append(c.gov_key)
+					for town: String in RiverData.GOV_CONTRACTS[c.gov_key].towns:
+						GameState.change_rep(town, RiverData.REP_GOV_DONE)
+					GameState.add_news("%s completes the %s for the Territorial Post. A $%d bonus is paid." % [GameState.company_name, c.title, c.bonus], 10)
+					GameState.river_changed.emit()
 				contracts.erase(c)
 			changed.emit()
 			return
@@ -218,6 +289,14 @@ func _candidates() -> Array:
 			list.append([t.hotel, "Hotel", t.hotel, Order.Size.PASSENGER, "Stage line to %s" % t.name])
 			if GameState.has_parcels:
 				list.append([t.store, "General Store", t.store, Order.Size.MEDIUM, "%s restock" % t.store])
+	if GameState.has_coast:
+		for t in RiverData.TOWNS:
+			list.append([t.post, "Post Office", t.post, Order.Size.LETTER, "%s mail run" % t.name])
+			list.append([t.post, t.post, "Post Office", Order.Size.LETTER, "Mail from %s" % t.name])
+			list.append([t.hotel, "Hotel", t.hotel, Order.Size.PASSENGER, "Stage line to %s" % t.name])
+			if GameState.has_parcels:
+				list.append([t.store, "General Store", t.store, Order.Size.LARGE, "%s restock" % t.store])
+		list.append(["Customs House", "Customs House", "Sutler's Store", Order.Size.FREIGHT, "Imported goods for the Fort"])
 	if GameState.has_springs:
 		list.append(["Springs Hotel", "Hotel", "Springs Hotel", Order.Size.PASSENGER, "Stage line to Copper Springs"])
 		list.append(["Springs Hotel", "Springs Hotel", "Hotel", Order.Size.PASSENGER, "Stage line from Copper Springs"])

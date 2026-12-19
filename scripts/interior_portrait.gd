@@ -32,6 +32,8 @@ func _draw() -> void:
 		_:
 			if building_name.contains("Depot"):
 				_depot()
+			elif building_name.contains("Landing") or building_name.contains("Wharf"):
+				_landing()
 			elif building_name.contains("Hotel"):
 				_hotel()
 	draw_set_transform(Vector2.ZERO)
@@ -60,6 +62,29 @@ func _depot() -> void:
 	_px(48, 14, 10, 4, Color("2e2e34"))
 	_px(49, 12, 2, 2, Color("1a1a1a"))
 	_px(55, 13, 3, 5, Color("8a2a22"))
+
+
+## A steamboat landing: the freight shed, cotton bales, a stack of firewood for
+## the boilers, and a steamboat at the wharf through the big doors.
+func _landing() -> void:
+	_px(4, 6, 40, 28, Color("3b2a1e"))  # big doors onto the river
+	_px(5, 7, 38, 16, Color("9cc4d8"))  # sky
+	_px(5, 23, 38, 10, Color("4f7d9a"))  # the river
+	_px(10, 17, 26, 6, Color("efe4c4"))  # the boat's decks
+	_px(12, 13, 18, 4, Color("e8dcc0"))
+	_px(20, 6, 2, 7, Color("2a2a2a"))  # stacks
+	_px(25, 6, 2, 7, Color("2a2a2a"))
+	_px(36, 16, 5, 7, Color("8a3a2a"))  # paddle wheel
+	_px(8, 23, 32, 2, Color("3a2a22"))  # hull
+	_px(4, 34, 40, 3, Color("6b4a2b"))  # wharf planks
+	for i in 3:
+		_px(46 + (i % 2) * 7, 26 + (i / 2) * 9, 7, 8, Color("efe8d8"))  # cotton bales
+		_px(46 + (i % 2) * 7, 29 + (i / 2) * 9, 7, 1, Color("8a7a5a"))
+	for y in range(40, 52, 3):
+		_px(6, y, 22, 2, Color("8a6a44"))  # firewood for the boilers
+		_px(6, y + 2, 22, 1, Color("5a3a22"))
+	_px(36, 44, 8, 8, Color("c8b88a"))  # mail sacks
+	_px(38, 40, 6, 5, Color("b8a87a"))
 
 
 ## The Sheriff's office: a desk, wanted posters and the cell.

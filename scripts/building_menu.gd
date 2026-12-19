@@ -47,7 +47,10 @@ func _ready() -> void:
 	GameState.dangers_changed.connect(_on_state_changed)
 	GameState.weather_changed.connect(_on_state_changed)
 	GameState.railroad_changed.connect(_on_state_changed)
+	GameState.river_changed.connect(_on_state_changed)
 	var blurb: String = MENU_BUILDINGS.get(building.name, "Steam, coal smoke and the click of the telegraph. The %s's depot." % RailData.RAILROAD_NAME)
+	if building.landing:
+		blurb = "Cotton bales, firewood for the boilers, and the smell of the river. A landing of the %s." % RiverData.PACKET_COMPANY
 	var row := build_frame(building.name, blurb)
 	var frame := PanelContainer.new()
 	var frame_style := StyleBoxFlat.new()
@@ -567,6 +570,8 @@ func _doctor() -> void:
 # --- Telegraph Office ------------------------------------------------------------------
 
 func _telegraph() -> void:
+	if GameState.has_coast:
+		_wires()
 	add_heading("Season")
 	add_note("%s (%d more day%s). %s" % [GameState.season(), GameState.season_days_left(), "" if GameState.season_days_left() == 1 else "s",
 		DangerData.SEASON_BLURBS[GameState.season()]])
@@ -592,6 +597,47 @@ func _telegraph() -> void:
 		add_note("%s%s: about %d more hours." % [data.name, " in " + e.town if e.town != "" else "", hours])
 
 
+## Milestone 9: string telegraph lines out to other towns.
+func _wires() -> void:
+	var map: TownMap = game().town_map
+	add_heading("Telegraph lines  (%d towns on the wire)" % GameState.wired_count())
+	_dim_note("A line runs from the nearest town already on the wire. Towns on the wire send you more orders, wait longer for a courier, and wire telegrams of their own to run across town. The Territorial Post's government mail contracts need the towns on the route wired.")
+	for t in map.known_towns():
+		var town: String = t.name
+		if town == TownMap.HOME_NAME:
+			continue
+		if GameState.is_wired(town):
+			add_note("%s: on the wire." % town).add_theme_color_override("font_color", Color("b8e0a0"))
+			continue
+		if GameState.wire_planned(town):
+			var left := ceili(float(GameState.construction.get("wire:" + town, 0.0)))
+			add_action("%s: the crew is stringing the line." % town, "%d s left" % left, false, Callable())
+			continue
+		var plan := wire_plan(map, town)
+		var price: int = plan.price
+		add_action("%s: %d miles of line from %s." % [town, roundi(plan.miles), plan.from], "Build $%d" % price,
+			GameState.can_afford(price), func() -> void:
+				if GameState.build_wire(town, plan.from, price):
+					get_tree().call_group("hud", "show_hint", "A crew sets off to string the line to %s." % town),
+			"Costs more than you have, cash and bank together." if not GameState.can_afford(price) else "")
+
+
+## The cheapest way to wire a town: from the nearest town on the wire.
+## {"from": town, "miles": float, "price": int}.
+static func wire_plan(map: TownMap, town: String) -> Dictionary:
+	var target := map.town_by_name(town)
+	var best := {"from": TownMap.HOME_NAME, "miles": INF, "price": 0}
+	for t in map.known_towns():
+		if t.name == town or not GameState.is_wired(t.name):
+			continue
+		var a := Vector2(Rect2i(t.origin, t.size).get_center())
+		var b := Vector2(Rect2i(target.origin, target.size).get_center())
+		var miles := a.distance_to(b) / TownMap.TILES_PER_MILE
+		if miles < float(best.miles):
+			best = {"from": t.name, "miles": miles, "price": RiverData.WIRE_BASE + roundi(miles * RiverData.WIRE_PER_MILE)}
+	return best
+
+
 static func hunger_text(hunger: float) -> String:
 	if hunger < 0.25:
 		return "well fed"
@@ -606,9 +652,11 @@ static func hunger_text(hunger: float) -> String:
 
 func _depot() -> void:
 	var main := game()
-	var rail: Railroad = main.railroad
+	var rail: Railroad = main.line_for(building)
+	var river := building.landing
+	var boat := rail.vehicle()
 	var here := rail.station_index(building.name)
-	add_heading("Next trains from here")
+	add_heading("Next %ss from here" % boat)
 	for dir in 2:
 		if rail.is_last_stop(here, dir):
 			continue
@@ -626,13 +674,22 @@ func _depot() -> void:
 				if row[0] == building.name:
 					after = true
 			_dim_note("   The next one reaches " + ", ".join(calls) + ".")
-	add_note("Trains leave both ends of the line at %s. The whole run takes about %d hours." % [
-		", ".join(RailData.DEPARTURES.map(func(h: int) -> String: return Newspaper._hour_text(h))), ceili(rail.trip_hours())]).modulate = Color(1, 1, 1, 0.7)
+	var today: String = ", ".join(rail.departures_on(GameState.day).map(func(h: int) -> String: return Newspaper._hour_text(h)))
+	if river:
+		var state := GameState.river_state()
+		var water := {"high": "High water (spring): boats run often.", "low": "Low water (late summer): only a couple of boats a day.", "normal": "The river is running normally."}[state] as String
+		add_note("%s Boats leave both ends of the river at %s today. The whole run takes about %d hours." % [water, today, ceili(rail.trip_hours())]).modulate = Color(1, 1, 1, 0.7)
+	else:
+		add_note("Trains leave both ends of the line at %s. The whole run takes about %d hours." % [today, ceili(rail.trip_hours())]).modulate = Color(1, 1, 1, 0.7)
 
-	add_heading("Sending by rail")
-	_dim_note("Select an order, then click the depot in its town instead of where it's going. Your courier drops it here, it rides the next train, and it waits at the far depot for one of your couriers. Fee: %d%% of what the order pays%s, paid when it's handed over. Telegrams, passengers and cash on delivery don't go by train." % [
-		roundi(RailData.FEE_SHARE * (RailData.MAIL_CAR_FEE_MULT if GameState.has_mail_car else 1.0) * 100.0), " (freight a little more)"])
-	var auto_text := "Couriers working on their own (Automatic and Pickup area modes) send letters, parcels and strongboxes by train when the trip is long."
+	add_heading("Sending by %s" % ("steamboat" if river else "rail"))
+	if river:
+		_dim_note("Select an order, then click the landing in its town instead of where it's going. Your courier drops it here, it rides the next boat, and it waits at the far landing for one of your couriers. Fee: %d%% of what the order pays (freight a little more), paid when it's handed over. Telegrams, passengers and cash on delivery don't go by boat." % [
+			roundi(RiverData.FEE_SHARE * (RiverData.CABIN_FEE_MULT if GameState.has_cabin else 1.0) * 100.0)])
+	else:
+		_dim_note("Select an order, then click the depot in its town instead of where it's going. Your courier drops it here, it rides the next train, and it waits at the far depot for one of your couriers. Fee: %d%% of what the order pays%s, paid when it's handed over. Telegrams, passengers and cash on delivery don't go by train." % [
+			roundi(RailData.FEE_SHARE * (RailData.MAIL_CAR_FEE_MULT if GameState.has_mail_car else 1.0) * 100.0), " (freight a little more)"])
+	var auto_text := "Couriers working on their own (Automatic and Pickup area modes) send letters, parcels and strongboxes by train or boat when the trip is long."
 	add_action(auto_text + (" On." if GameState.rail_auto else " Off."), "Turn off" if GameState.rail_auto else "Turn on", true, func() -> void:
 		GameState.rail_auto = not GameState.rail_auto
 		GameState.railroad_changed.emit())
@@ -644,15 +701,19 @@ func _depot() -> void:
 	for o: Order in waiting:
 		add_note("%s for the %s  ·  $%d" % [o.cargo_name(), o.destination, o.pay])
 
-	add_heading("Your orders on the trains  (%d)" % GameState.rail_shipments.size())
-	if GameState.rail_shipments.is_empty():
-		_dim_note("Nothing on the trains right now.")
-	for sh: Dictionary in GameState.rail_shipments:
+	var riding := GameState.rail_shipments.filter(func(sh: Dictionary) -> bool: return str(sh.get("line", "rail")) == rail.line)
+	add_heading("Your orders on the %ss  (%d)" % [boat, riding.size()])
+	if riding.is_empty():
+		_dim_note("Nothing on the %ss right now." % boat)
+	for sh: Dictionary in riding:
 		var od: Dictionary = sh.order
 		var what: String = Order.SIZE_NAMES[int(od.size)]
 		var state := "leaves the %s %s" % [sh.from, GameState.abs_time_text(float(sh.depart))] if float(sh.depart) > GameState.abs_seconds() else "on its way"
 		add_note("%s for the %s: %s, at the %s %s." % [what, od.destination, state, sh.to, GameState.abs_time_text(float(sh.arrive))])
 
+	if river:
+		_river_extras()
+		return
 	add_heading("Company mail car")
 	var car_text := "Your own mail car on every train, painted in the company colours. Rail fees are halved."
 	if GameState.has_mail_car:
@@ -670,6 +731,48 @@ func _depot() -> void:
 		add_heading("The competition in %s" % town)
 		for r: Array in here_rivals:
 			_dim_note("%s has an office here (%s)." % [RailData.rival_name(r[0]), Rivals.strength_word(r[1])])
+
+
+## Milestone 9: the steamboat cabin and the river crossings, at any landing.
+func _river_extras() -> void:
+	add_heading("Company cabin")
+	var text := "Your own cabin for the mail on every steamboat, with the company colours on the boats. Boat fees are halved."
+	if GameState.has_cabin:
+		add_action(text, "Owned", false, Callable())
+	else:
+		add_action(text, "Buy $%d" % RiverData.CABIN_PRICE, GameState.can_afford(RiverData.CABIN_PRICE), func() -> void:
+			if GameState.buy_cabin():
+				get_tree().call_group("hud", "show_hint", "Your company has a cabin on every boat on the %s." % RiverData.RIVER_NAME))
+	_crossings(self)
+	var ship: Steamboats = game().steamboats
+	if building.town_name == "Port Ransome":
+		add_heading("Ships from back East")
+		_dim_note("Ships put in at Port Ransome at %s every day, with imported goods for stores all over the territory. They pay well, and they're heavy: a cargo wagon takes them best.%s" % [
+			" and ".join(RiverData.SHIP_HOURS.map(func(h: int) -> String: return Newspaper._hour_text(h))),
+			"  A ship is in port now." if ship.ship_in_port() else ""])
+
+
+## River crossings with a "build a bridge" button. Also used by the Company menu.
+static func _crossings(menu: ModalPanel) -> void:
+	menu.add_heading("River crossings")
+	for key in RiverData.CROSSINGS:
+		var c: Dictionary = RiverData.CROSSINGS[key]
+		var what := "%s: %s " % [c.name, c.blurb]
+		if c.kind == "ferry":
+			what += "The ferry costs $%d a crossing ($%d for a wagon) and takes a while." % [RiverData.FERRY_FEE, RiverData.FERRY_FEE_WAGON]
+		else:
+			what += "Free but slow; impassable at spring high water, quick at late-summer low water."
+		if GameState.is_bridged(key):
+			menu.add_action(c.name + ": bridged. Everyone crosses free and fast.", "Built", false, Callable())
+		elif GameState.bridges.has(key):
+			var left := ceili(float(GameState.construction.get("bridge:" + key, 0.0)))
+			menu.add_action(what, "Building (%d s)" % left, false, Callable())
+		else:
+			var price := int(c.bridge)
+			menu.add_action(what, "Bridge $%d" % price, GameState.can_afford(price), func() -> void:
+				if GameState.build_bridge(key):
+					menu.get_tree().call_group("hud", "show_hint", "Work starts on a bridge at the %s." % c.name),
+				"Costs more than you have, cash and bank together." if not GameState.can_afford(price) else "")
 
 
 func _dim_note(text: String) -> void:
