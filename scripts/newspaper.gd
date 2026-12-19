@@ -97,7 +97,13 @@ func publish() -> void:
 	for st in stories:
 		st.text = str(st.text).replace("..", ".")  # "Frontier Mail Co.." and the like.
 	headline = headline.replace("..", ".")
-	var issue := {"day": to_day, "number": int(_last_issue().get("number", 0)) + 1,
+	# Milestone 10: the first paper of a new year looks back on the last one.
+	var review := {}
+	if ProgressData.year_of(to_day) > ProgressData.year_of(maxi(from_day, 1)):
+		review = year_review(ProgressData.year_of(to_day) - 1)
+		if not review.is_empty():
+			headline = "%s: the year %d in review" % [GameState.company_name, int(review.year)]
+	var issue := {"day": to_day, "number": int(_last_issue().get("number", 0)) + 1, "review": review,
 		"headline": headline, "stories": stories.map(func(s: Dictionary) -> String: return s.text).slice(0, 7),
 		"weather": weather, "rivals": rival_lines, "rail": rail, "rail_sent": GameState.rail_sent,
 		"river_sent": GameState.river_sent}
@@ -108,6 +114,39 @@ func publish() -> void:
 	GameState.paper_published.emit()
 	var short := headline if headline.length() <= 60 else headline.left(57) + "..."
 	main.hud.show_hint("%s is out: \"%s\" Press N or the Paper button to read it." % [RailData.PAPER_NAME, short])
+
+
+## {year, lines}: how the company did over the year, from the marks kept at
+## its start. Starts the marks over for the new year.
+func year_review(year: int) -> Dictionary:
+	if main.progress == null:
+		return {}
+	var start: Dictionary = GameState.year_marks
+	var now: Dictionary = main.progress.marks()
+	var d := func(key: String) -> int: return int(now.get(key, 0)) - int(start.get(key, 0))
+	var co := GameState.company_name
+	var lines: Array = []
+	lines.append("%s made %d deliver%s in %d, covering %d miles of the territory." % [co, d.call("deliveries"), "y" if d.call("deliveries") == 1 else "ies", year, d.call("miles")])
+	lines.append("The company took in $%d and spent $%d, %s." % [d.call("earned"), d.call("spent"),
+		"a profit of $%d" % (d.call("earned") - d.call("spent")) if d.call("earned") >= d.call("spent") else "a loss of $%d" % (d.call("spent") - d.call("earned"))])
+	if d.call("held_up") > 0:
+		lines.append("Bandits held its couriers up %d time%s and got away with $%d.%s" % [d.call("held_up"), "" if d.call("held_up") == 1 else "s",
+			d.call("robbed_loss"), " Posses broke up %d gang%s." % [d.call("posses"), "" if d.call("posses") == 1 else "s"] if d.call("posses") > 0 else ""])
+	else:
+		lines.append("Not one hold-up all year. The bandits must be scared of %s." % co)
+	if d.call("towns") > 0:
+		lines.append("The mail now reaches %d town%s, %d more than a year ago." % [int(now.towns), "" if int(now.towns) == 1 else "s", d.call("towns")])
+	if d.call("rail_sent") + d.call("river_sent") > 0:
+		lines.append("Trains and steamboats carried %d of its shipments." % (d.call("rail_sent") + d.call("river_sent")))
+	if d.call("hired") > 0:
+		lines.append("%d new courier%s joined the company." % [d.call("hired"), "" if d.call("hired") == 1 else "s"])
+	if d.call("achievements") > 0:
+		lines.append("%d new achievement%s for the company." % [d.call("achievements"), "" if d.call("achievements") == 1 else "s"])
+	if GameState.challenge != "free" and GameState.challenge_state == "":
+		lines.append(str(main.progress.challenge_text()))
+	lines.append("Here's to %d!" % (year + 1))
+	GameState.year_marks = now
+	return {"year": year, "lines": lines}
 
 
 func _last_issue() -> Dictionary:

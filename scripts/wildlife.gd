@@ -213,7 +213,9 @@ func _encounter(a: Dictionary, c: Courier) -> void:
 		_hint("%s spotted %s in time and gave them a wide berth." % [who, what])
 		return
 	var hard := maxf(1.0, mult)
+	GameState.stat_add("animals")
 	if a.kind == "wolves":
+		Sound.play("howl", -4.0)
 		if c.rides_horse():
 			var h: Dictionary = GameState.horses[c.horse]
 			h.hunger = minf(1.0, float(h.hunger) + DangerData.WOLVES_HORSE_HUNGER)
@@ -262,6 +264,7 @@ func _check_snakes() -> void:
 		if not DangerData.SNAKE_GROUND.has(town_map.terrain_at(TownMap.world_to_tile(c.position))):
 			continue
 		if randf() < chance:
+			GameState.stat_add("animals")
 			c.stun(DangerData.SCARE_SNAKE, "thrown when the horse shied at a rattlesnake")
 			var broke := false
 			for o in c.carried:

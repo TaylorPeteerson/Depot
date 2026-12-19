@@ -26,6 +26,7 @@ var railroad: Railroad  ## Milestone 8: track, trains and orders sent by rail.
 var steamboats: Steamboats  ## Milestone 9: steamboats on the river, ships at the port.
 var rivals: Rivals
 var newspaper: Newspaper
+var progress: Progress  ## Milestone 10: tutorial, challenge, achievements.
 var night: CanvasModulate  ## Tints the map darker at night.
 var _ui_timer := 0.0
 var _autosave_timer := 0.0
@@ -133,21 +134,40 @@ func _ready() -> void:
 
 	player_courier.order_board = order_board
 	_add_courier(player_courier)
+	GameState.migrate_old_save()
+	var fresh := GameState.fresh_start
+	GameState.fresh_start = false
 	if not GameState.pending_load.is_empty():
 		_apply_save(GameState.pending_load)
 		GameState.pending_load = {}
-		hud.show_hint("Game loaded.")
+		hud.show_hint("Game loaded (slot %d)." % GameState.slot)
 	else:
-		hud.show_hint("Welcome to Depot! Open Orders (bottom of the screen) and pick a letter to get started. Name your company in the Company menu (P).")
+		hud.show_hint("Welcome to Depot! Open Orders (%s) and pick a letter to get started." % Settings.key_text("depot_orders"))
 	_select_courier(player_courier)
 	if GameState.has_outskirts:
 		hud.show_view_button()
 		hud.show_contracts_button()
 	hud.set_view(camera.is_outskirts_view())
-	if not GameState.started:
-		GameState.started = true
-		if GameState.has_save():
-			open_game_menu(true)
+	progress = Progress.new()
+	progress.name = "Progress"
+	progress.main = self
+	add_child(progress)
+	hud.show_speed(Engine.time_scale)
+	Sound.music("game")
+	if fresh:
+		_opening_letter()
+		(func() -> void: save_game()).call_deferred()  # The slot shows this company from the start.
+
+
+## The first letter of a new game, with the challenge if there is one.
+func _opening_letter() -> void:
+	var body := "Welcome to %s. The town has letters piling up and nobody to carry them. Take them from the Post Office to whoever they're for, and you'll be paid for each one.\n\nDo well and the General Store will want parcels carried, folks out of town will write, and the territory beyond will open up." % TownMap.HOME_NAME
+	var c: Dictionary = ProgressData.CHALLENGES.get(GameState.challenge, ProgressData.CHALLENGES.free)
+	if GameState.challenge != "free":
+		body += "\n\nYour challenge, %s: %s It's spring %d now. A year is 16 days." % [c.name, c.blurb, ProgressData.START_YEAR]
+	if GameState.tutorial_step == 0:
+		body += "\n\nThe tutorial at the top left will walk you through the first steps."
+	hud.show_letter("A letter from the Postmaster", body + "\n\n- J. Whitlock, Postmaster")
 
 
 func _process(delta: float) -> void:
@@ -196,45 +216,62 @@ func _process(delta: float) -> void:
 	_autosave_timer += delta
 	if _autosave_timer >= GameState.AUTOSAVE_INTERVAL:
 		_autosave_timer = 0.0
-		if save_game():
+		if save_game(true):
 			hud.show_hint("Autosaved.")
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		save_game()
+		save_game(true)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if not key.pressed or key.echo:
 		return
-	if key.ctrl_pressed and key.keycode == KEY_S:
-		hud.show_hint("Game saved." if save_game() else "Couldn't save the game.")
+	if key.ctrl_pressed and Settings.pressed(event, "depot_save"):
+		var ok := save_game()
+		hud.show_hint("Game saved (slot %d)." % GameState.slot if ok else "Couldn't save the game.")
+		if ok:
+			progress.note("save")
+		return
+	var handled := true
+	if Settings.pressed(event, "depot_contracts"):
+		if GameState.has_outskirts:
+			open_contracts()
+	elif Settings.pressed(event, "depot_couriers"):
+		open_couriers_menu()
+	elif Settings.pressed(event, "depot_company"):
+		open_company_menu()
+	elif Settings.pressed(event, "depot_camp"):
+		camp(selected_courier)
+	elif Settings.pressed(event, "depot_ledger"):
+		open_company_menu("Ledger")
+	elif Settings.pressed(event, "depot_roads"):
+		if GameState.has_territory:
+			toggle_road_mode()
+	elif Settings.pressed(event, "depot_pause"):
+		_set_speed(_speed_before_pause if Engine.time_scale == 0.0 else 0.0)
+	elif Settings.pressed(event, "depot_speed1"):
+		_set_speed(1.0)
+	elif Settings.pressed(event, "depot_speed2"):
+		_set_speed(2.0)
+	elif Settings.pressed(event, "depot_speed3"):
+		_set_speed(4.0)
+	elif Settings.pressed(event, "depot_orders"):
+		hud.toggle_orders()
+	elif Settings.pressed(event, "depot_paper"):
+		open_newspaper()
+	elif Settings.pressed(event, "depot_stats"):
+		hud.add_child(StatsMenu.new())
+	elif Settings.pressed(event, "depot_view"):
+		camera.toggle_view()
+	else:
+		handled = false
+	if handled:
+		get_viewport().set_input_as_handled()
 		return
 	match key.keycode:
-		KEY_C:
-			if GameState.has_outskirts:
-				open_contracts()
-		KEY_K:
-			open_couriers_menu()
-		KEY_P:
-			open_company_menu()
-		KEY_H:
-			camp(selected_courier)
-		KEY_L:
-			open_company_menu("Ledger")
-		KEY_R:
-			if GameState.has_territory:
-				toggle_road_mode()
-		KEY_SPACE:
-			_set_speed(_speed_before_pause if Engine.time_scale == 0.0 else 0.0)
-		KEY_1: _set_speed(1.0)
-		KEY_2: _set_speed(2.0)
-		KEY_3: _set_speed(4.0)
-		KEY_O: hud.toggle_orders()
-		KEY_N: open_newspaper()
-		KEY_M, KEY_TAB: camera.toggle_view()
 		KEY_ENTER, KEY_KP_ENTER:
 			if _road_mode:
 				_build_road()
@@ -323,6 +360,8 @@ func _set_speed(speed: float, force := false) -> void:
 		return
 	if speed > 0.0:
 		_speed_before_pause = speed
+	if speed != 1.0 and progress:
+		progress.note("speed")
 	Engine.time_scale = speed
 	hud.show_speed(speed)
 
@@ -416,6 +455,7 @@ func hire_courier(index := 0, office := "") -> bool:
 	c.courier_name = who.name
 	c.trait_key = who.trait
 	c.coat_color = who.color
+	GameState.stat_add("hired")
 	hud.set_couriers(couriers, selected_courier)
 	var where := "" if office == "" else " at the %s branch" % office
 	hud.show_hint("%s (%s) joins the company%s and starts looking for work." % [c.courier_name, CompanyData.trait_name(c.trait_key), where])
@@ -740,6 +780,8 @@ func _on_visited(building: TownBuilding) -> void:
 func open_building_menu(building: TownBuilding) -> void:
 	var menu := BuildingMenu.new(building, player_courier)
 	menu.hire_requested.connect(hire_courier)
+	if progress:
+		progress.note("building")
 	hud.add_child(menu)
 
 
@@ -856,6 +898,7 @@ func _on_delivered(order: Order, courier: Courier = null) -> void:
 		GameState.town_deliveries[town] = int(GameState.town_deliveries.get(town, 0)) + 1
 	var late := order.is_telegram() and order.time_left() < 0.0
 	if late:
+		GameState.stat_add("late")
 		pay = LATE_TELEGRAM_PAY
 		note = " The telegram was late, so it hardly paid."
 	elif courier and courier.is_player and GameState.has_skill("sharp_eye"):
@@ -876,6 +919,7 @@ func _on_delivered(order: Order, courier: Courier = null) -> void:
 		GameState.add_xp(_xp_for(order, from, dest))
 	note += _collect_materials(order, from, dest)
 	hud.show_hint("Delivered to the %s. +$%d.%s" % [order.destination, pay, note])
+	Sound.play("coin", 0.0 if courier == null or courier.is_player else -9.0)
 	contract_board.on_delivered(order)
 
 
@@ -1113,13 +1157,14 @@ func open_contracts() -> void:
 	hud.add_child(ContractsMenu.new(contract_board))
 
 
-func open_game_menu(start := false) -> void:
-	var menu := GameMenu.new(start)
+func open_game_menu() -> void:
+	var menu := GameMenu.new()
 	menu.save_requested.connect(func() -> void:
-		hud.show_hint("Game saved." if save_game() else "Couldn't save the game."))
-	if start:
-		_set_speed(0.0, true)  # Hold the clock until the player picks.
-		menu.closed.connect(func() -> void: _set_speed(1.0))
+		var ok := save_game()
+		hud.show_hint("Game saved (slot %d)." % GameState.slot if ok else "Couldn't save the game.")
+		if ok:
+			progress.note("save"))
+	menu.save_to_slot.connect(save_to_slot)
 	hud.add_child(menu)
 
 
@@ -1269,7 +1314,8 @@ func _on_outskirts_unlocked() -> void:
 
 # --- Saving and loading -----------------------------------------------------------
 
-func save_game() -> bool:
+## Saves to this game's slot, or its autosave file.
+func save_game(auto := false) -> bool:
 	var data := {
 		"version": GameState.SAVE_VERSION,
 		"saved_at": Time.get_datetime_string_from_system(false, true),
@@ -1281,7 +1327,13 @@ func save_game() -> bool:
 		"hired_total": _hired_total,
 		"camera": {"x": camera.position.x, "y": camera.position.y, "zoom": camera.zoom.x},
 	}
-	return GameState.write_save(data)
+	return GameState.write_save(data, auto)
+
+
+## Saves a copy into another slot; the game saves there from then on.
+func save_to_slot(n: int) -> void:
+	GameState.slot = n
+	hud.show_hint("Saved to slot %d. This game saves there from now on." % n if save_game() else "Couldn't save the game.")
 
 
 ## Puts the map back the way it was saved. GameState was restored before the reload.

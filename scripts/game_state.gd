@@ -144,9 +144,13 @@ const HOTEL_STABLING_PRICE := 2
 ## You can turn in from this hour on (and any time before dawn).
 const BEDTIME := 18.0
 
-## Save file. One slot; autosaves write to it too.
-const SAVE_PATH := "user://depot_save.json"
-const SAVE_VERSION := 1
+## Save files (Milestone 10): three slots, each with its own autosave file.
+## The single save of earlier versions becomes slot 1.
+const OLD_SAVE_PATH := "user://depot_save.json"
+const SLOTS := 3
+const SAVE_VERSION := 2
+const MAIN_SCENE := "res://scenes/main.tscn"
+const TITLE_SCENE := "res://scenes/title.tscn"
 const AUTOSAVE_INTERVAL := 180.0  ## In-game seconds.
 
 var money: int = STARTING_MONEY
@@ -274,8 +278,20 @@ var gov_done: Array = []  ## Government contracts finished.
 var imports_delivered := 0
 var last_ship := -1  ## abs hour of the last ship that came in to Port Ransome.
 
-## True once the game has shown its start screen, so a reload doesn't show it again.
-var started := false
+# Milestone 10: save slots, challenges, the tutorial, stats and achievements.
+var slot := 1  ## The save slot this company saves to (1 to SLOTS). Not saved in the file.
+var challenge := "free"  ## Key of ProgressData.CHALLENGES.
+var challenge_state := ""  ## "", "won" or "failed".
+var tutorial_step := 0  ## Index into ProgressData.TUTORIAL; -1 once done or skipped.
+var achievements: Array = []  ## Keys of ProgressData.ACHIEVEMENTS earned in this game.
+## Running totals for the stats screen: earned, spent, held_up, robbed_loss, posses,
+## animals, hired, late. Distance is in `traveled`.
+var stats: Dictionary = {}
+var traveled := 0.0  ## Pixels walked, ridden and driven by all your couriers.
+## Stats at the start of this year, for the year-end paper.
+var year_marks: Dictionary = {}
+## Set by new_game(): Main saves the slot once the map is up and shows the opening letter.
+var fresh_start := false
 
 
 func _process(delta: float) -> void:
@@ -323,7 +339,23 @@ func clock_text() -> String:
 	var h12 := hh % 12
 	if h12 == 0:
 		h12 = 12
-	return "Day %d  ·  %d:%02d %s" % [day, h12, mm, ampm]
+	return "Day %d, %d  ·  %d:%02d %s" % [day, year(), h12, mm, ampm]
+
+
+func year(for_day := -1) -> int:
+	return ProgressData.year_of(day if for_day < 0 else for_day)
+
+
+func stat(key: String) -> int:
+	return int(stats.get(key, 0))
+
+
+func stat_add(key: String, amount := 1) -> void:
+	stats[key] = int(stats.get(key, 0)) + amount
+
+
+func miles_traveled() -> float:
+	return traveled / TownMap.TILE / TownMap.TILES_PER_MILE
 
 
 ## How dark it is, 0 (day) to 1 (deep night), easing in at dusk and out at dawn.
@@ -1029,6 +1061,8 @@ func record_income(category: String, amount: int) -> void:
 	if amount <= 0:
 		return
 	var today := _ledger_today()
+	if category != "Testing":
+		stat_add("earned", amount)
 	today["in"][category] = int(today["in"].get(category, 0)) + amount
 	ledger_changed.emit()
 
@@ -1037,6 +1071,8 @@ func record_expense(category: String, amount: int) -> void:
 	if amount <= 0:
 		return
 	var today := _ledger_today()
+	if category != "Robbed":
+		stat_add("spent", amount)
 	today["out"][category] = int(today["out"].get(category, 0)) + amount
 	ledger_changed.emit()
 
@@ -1518,6 +1554,7 @@ func finish_posse(key: String) -> int:
 	_report_counts[key] = 0
 	gangs_caught[key] = play_time + DangerData.GANG_GONE_TIME
 	var bounty := int(DangerData.GANGS[key].bounty)
+	stat_add("posses")
 	add_money(bounty, "Rewards")
 	add_news("Posse breaks up %s! The Sheriff pays a $%d bounty to %s." % [DangerData.gang_name(key), bounty, company_name], 9)
 	dangers_changed.emit()
@@ -1642,7 +1679,8 @@ const _SAVED_VARS := ["money", "mail_delivered", "parcels_delivered", "freight_d
 	"company_name", "company_color", "company_logo", "skill_xp", "bought_modes_with_cash",
 	"difficulty", "hardcore", "weather_period", "has_shotgun", "insured_until", "has_lanterns",
 	"has_railroad", "rail_auto", "has_mail_car", "rail_sent", "last_paper_day",
-	"has_coast", "has_cabin", "river_sent", "hq_level", "imports_delivered", "last_ship"]
+	"has_coast", "has_cabin", "river_sent", "hq_level", "imports_delivered", "last_ship",
+	"challenge", "challenge_state", "tutorial_step", "traveled"]
 
 
 func to_dict() -> Dictionary:
@@ -1659,7 +1697,8 @@ func to_dict() -> Dictionary:
 		"escorts": escorts.duplicate(), "report_counts": _report_counts.duplicate(),
 		"rail_shipments": rail_shipments.duplicate(true), "rivals": rivals.duplicate(true), "news": news.duplicate(true),
 		"papers": papers.duplicate(true), "day_deliveries": day_deliveries.duplicate(),
-		"wires": wires.duplicate(true), "bridges": bridges.duplicate(), "gov_done": gov_done.duplicate()}
+		"wires": wires.duplicate(true), "bridges": bridges.duplicate(), "gov_done": gov_done.duplicate(),
+		"achievements": achievements.duplicate(), "stats": stats.duplicate(), "year_marks": year_marks.duplicate()}
 	for v in _SAVED_VARS:
 		d[v] = get(v)
 	return d
@@ -1755,6 +1794,14 @@ func reset() -> void:
 	gov_done = []
 	imports_delivered = 0
 	last_ship = -1
+	challenge = "free"
+	challenge_state = ""
+	tutorial_step = 0
+	achievements = []
+	stats = {}
+	traveled = 0.0
+	year_marks = {}
+	fresh_start = false
 	_apply_bag()
 
 
@@ -1825,6 +1872,15 @@ func apply_dict(d: Dictionary) -> void:
 	wires = d.get("wires", []).duplicate(true)
 	bridges = d.get("bridges", []).duplicate()
 	gov_done = d.get("gov_done", []).duplicate()
+	achievements = d.get("achievements", []).duplicate()
+	stats = d.get("stats", {}).duplicate()
+	for k in stats:
+		stats[k] = int(stats[k])
+	year_marks = d.get("year_marks", {}).duplicate()
+	if not d.has("tutorial_step"):
+		tutorial_step = -1  # Saves from before the tutorial: they know the ropes.
+	if not ProgressData.CHALLENGES.has(challenge):
+		challenge = "free"
 	if not has_wagon:
 		has_shotgun = false
 	if has_outskirts and outskirts_open_time < 0.0:
@@ -1839,42 +1895,113 @@ func _apply_bag() -> void:
 	bag_letters_only = BAGS[active_bag].letters_only
 
 
-func has_save() -> bool:
-	return FileAccess.file_exists(SAVE_PATH)
+func slot_path(n: int, auto := false) -> String:
+	return "user://depot_slot_%d%s.json" % [n, "_auto" if auto else ""]
 
 
-func write_save(data: Dictionary) -> bool:
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+## Older versions kept one save: it becomes slot 1 (if slot 1 is empty).
+func migrate_old_save() -> void:
+	if FileAccess.file_exists(OLD_SAVE_PATH) and not FileAccess.file_exists(slot_path(1)):
+		DirAccess.rename_absolute(OLD_SAVE_PATH, slot_path(1))
+
+
+func has_save(n := -1, auto := false) -> bool:
+	return FileAccess.file_exists(slot_path(slot if n < 0 else n, auto))
+
+
+## Any save at all, in any slot.
+func has_any_save() -> bool:
+	return not newest_save().is_empty()
+
+
+## Writes this game to its slot (or the slot's autosave file).
+func write_save(data: Dictionary, auto := false) -> bool:
+	var f := FileAccess.open(slot_path(slot, auto), FileAccess.WRITE)
 	if f == null:
 		return false
 	f.store_string(JSON.stringify(data, "\t"))
 	return true
 
 
-func read_save() -> Dictionary:
-	if not has_save():
+func read_save(n := -1, auto := false) -> Dictionary:
+	if not has_save(n, auto):
 		return {}
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(slot_path(slot if n < 0 else n, auto)))
 	return parsed if parsed is Dictionary else {}
 
 
-## Loads the save: restores this state now and the map after the scene reloads.
-func load_game() -> bool:
-	var data := read_save()
+func delete_slot(n: int) -> void:
+	for auto in [false, true]:
+		if FileAccess.file_exists(slot_path(n, auto)):
+			DirAccess.remove_absolute(slot_path(n, auto))
+
+
+## {"slot": n, "auto": bool, "time": unix seconds} of the latest save, or {}.
+func newest_save() -> Dictionary:
+	var best := {}
+	for n in range(1, SLOTS + 1):
+		for auto in [false, true]:
+			var path := slot_path(n, auto)
+			if FileAccess.file_exists(path):
+				var t := FileAccess.get_modified_time(path)
+				if best.is_empty() or t > int(best.time):
+					best = {"slot": n, "auto": auto, "time": t}
+	return best
+
+
+## One line about a save, for the slot lists.
+func save_summary(data: Dictionary) -> String:
+	if data.is_empty():
+		return "Empty"
+	var st: Dictionary = data.get("state", {})
+	var ch: String = st.get("challenge", "free")
+	var d := int(st.get("day", 1))
+	return "%s  ·  Day %d, %d  ·  $%d  ·  %s" % [str(st.get("company_name", CompanyData.DEFAULT_NAME)), d,
+		ProgressData.year_of(d), int(st.get("money", 0)) + int(st.get("bank_balance", 0)),
+		ProgressData.CHALLENGES.get(ch, ProgressData.CHALLENGES.free).name]
+
+
+## Loads a slot (its own save, or its autosave): restores this state now and
+## the map once the game scene starts.
+func load_game(n := -1, auto := false) -> bool:
+	if n < 0:
+		n = slot
+	var data := read_save(n, auto)
 	if data.is_empty() or not data.has("state"):
 		return false
 	apply_dict(data.state)
+	slot = n
 	pending_load = data
-	started = true
 	get_tree().paused = false
 	Engine.time_scale = 1.0
-	get_tree().reload_current_scene()
+	get_tree().change_scene_to_file(MAIN_SCENE)
 	return true
 
 
-func new_game() -> void:
+## The newest save of all, from the title screen.
+func continue_game() -> bool:
+	var best := newest_save()
+	return not best.is_empty() and load_game(int(best.slot), bool(best.auto))
+
+
+## A fresh company in a slot. options: company, difficulty, hardcore, challenge, tutorial.
+func new_game(options := {}) -> void:
 	reset()
+	slot = int(options.get("slot", slot))
+	if str(options.get("company", "")).strip_edges() != "":
+		company_name = str(options.company).strip_edges().left(28)
+	difficulty = str(options.get("difficulty", "normal"))
+	hardcore = bool(options.get("hardcore", false))
+	challenge = str(options.get("challenge", "free"))
+	tutorial_step = 0 if options.get("tutorial", true) else -1
+	fresh_start = true
 	pending_load = {}
-	started = true
+	get_tree().paused = false
 	Engine.time_scale = 1.0
-	get_tree().reload_current_scene()
+	get_tree().change_scene_to_file(MAIN_SCENE)
+
+
+func quit_to_title() -> void:
+	get_tree().paused = false
+	Engine.time_scale = 1.0
+	get_tree().change_scene_to_file(TITLE_SCENE)

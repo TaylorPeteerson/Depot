@@ -128,6 +128,7 @@ func _check_ship() -> void:
 		if main.order_board.spawn_import():
 			made += 1
 	if made > 0:
+		Sound.play("horn", -4.0)
 		main.hud.show_hint("A ship from back East is in at Port Ransome: %d crate%s of imported goods at the Customs House (Orders, \"Imported goods\")." % [made, "" if made == 1 else "s"])
 	queue_redraw()
 

@@ -699,7 +699,9 @@ func _process(delta: float) -> void:
 	var target := _path[0]
 	if absf(target.x - position.x) > 0.5:
 		_facing = signf(target.x - position.x)
+	var was := position
 	position = position.move_toward(target, current_speed() * delta)
+	GameState.traveled += was.distance_to(position)
 	_step += delta * 10.0
 	if position.distance_to(target) < 0.01:
 		_path.remove_at(0)

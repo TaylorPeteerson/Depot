@@ -57,6 +57,8 @@ var _edit_clear: Button
 var _company_label: Label
 var _camp_button: Button
 var _letters: Array = []  ## Letters waiting to be read: [title, body].
+var _toasts: Array = []  ## Achievement toasts waiting: [title, text].
+var _toast: Control = null
 var _letter: Control = null  ## The letter on screen now.
 
 
@@ -202,6 +204,7 @@ func set_bag(gear: String, used: int, capacity: int, unit := "LS") -> void:
 ## Letters wait their turn: only one is on screen at a time. Long ones scroll,
 ## and they always fit the screen with a close button at the top (or Esc).
 func show_letter(title: String, body: String) -> void:
+	Sound.play("letter")
 	_letters.append([title, body])
 	if _letter == null:
 		_show_next_letter()
@@ -282,6 +285,53 @@ func _show_next_letter() -> void:
 	ok.text = "Will do" if _letters.is_empty() else "Next letter"
 	ok.pressed.connect(_close_letter)
 	footer.add_child(ok)
+
+
+## A small note at the top of the screen that fades by itself: achievements.
+func show_toast(title: String, text: String) -> void:
+	_toasts.append([title, text])
+	if _toast == null:
+		_show_next_toast()
+
+
+func _show_next_toast() -> void:
+	if _toasts.is_empty():
+		_toast = null
+		return
+	var next: Array = _toasts.pop_front()
+	var panel := PanelContainer.new()
+	_toast = panel
+	var style := _panel_style()
+	style.border_color = GOLD
+	style.set_border_width_all(2)
+	style.set_content_margin_all(10)
+	panel.add_theme_stylebox_override("panel", style)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(panel)
+	var col := VBoxContainer.new()
+	panel.add_child(col)
+	var t := Label.new()
+	t.text = "★ " + str(next[0])
+	t.add_theme_color_override("font_color", GOLD)
+	t.add_theme_font_size_override("font_size", 17)
+	col.add_child(t)
+	var body := Label.new()
+	body.text = str(next[1])
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.custom_minimum_size.x = 300
+	col.add_child(body)
+	panel.reset_size()
+	var screen := get_viewport().get_visible_rect().size
+	panel.position = Vector2((screen.x - panel.size.x) / 2.0, 52)
+	panel.modulate.a = 0.0
+	var tw := panel.create_tween()
+	tw.set_ignore_time_scale(true)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.25)
+	tw.tween_interval(4.0)
+	tw.tween_property(panel, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(func() -> void:
+		panel.queue_free()
+		_show_next_toast())
 
 
 func _close_letter() -> void:
@@ -488,18 +538,18 @@ func _build_menu_bar() -> void:
 	row.add_theme_constant_override("separation", 8)
 	panel.add_child(row)
 
-	_orders_button = _menu_button(row, "Orders", "The orders list (O)", toggle_orders)
-	_menu_button(row, "Couriers", "Everyone in the company: horses, the wagon, modes and contracts (K)", func() -> void: couriers_menu_requested.emit())
-	_contracts_button = _menu_button(row, "Contracts", "Standing deals that repeat (C)", func() -> void: contracts_requested.emit())
+	_orders_button = _menu_button(row, "Orders", "The orders list (%s)" % Settings.key_text("depot_orders"), toggle_orders)
+	_menu_button(row, "Couriers", "Everyone in the company: horses, the wagon, modes and contracts (%s)" % Settings.key_text("depot_couriers"), func() -> void: couriers_menu_requested.emit())
+	_contracts_button = _menu_button(row, "Contracts", "Standing deals that repeat (%s)" % Settings.key_text("depot_contracts"), func() -> void: contracts_requested.emit())
 	_contracts_button.visible = GameState.has_outskirts
 	_view_button = _menu_button(row, "Outskirts", "", func() -> void: view_toggled.emit())
 	_view_button.visible = GameState.has_outskirts
 	set_view(false)
-	_roads_button = _menu_button(row, "Roads", "Build roads across the territory (R)", func() -> void: roads_requested.emit())
+	_roads_button = _menu_button(row, "Roads", "Build roads across the territory (%s)" % Settings.key_text("depot_roads"), func() -> void: roads_requested.emit())
 	_roads_button.visible = GameState.has_territory
-	_menu_button(row, "Company", "Your company: name and colours, reputation, land, branches, the ledger and your skills (P)", func() -> void: company_requested.emit())
-	_menu_button(row, "Paper", "%s: news of your company, the rivals and the territory (N)" % RailData.PAPER_NAME, func() -> void: paper_requested.emit())
-	_menu_button(row, "Game", "Save, load or start over (Ctrl+S saves)", func() -> void: game_menu_requested.emit())
+	_menu_button(row, "Company", "Your company: name and colours, reputation, land, branches, the ledger and your skills (%s)" % Settings.key_text("depot_company"), func() -> void: company_requested.emit())
+	_menu_button(row, "Paper", "%s: news of your company, the rivals and the territory (%s)" % [RailData.PAPER_NAME, Settings.key_text("depot_paper")], func() -> void: paper_requested.emit())
+	_menu_button(row, "Game", "Save slots, settings, stats and achievements, the main menu (Ctrl+S saves)", func() -> void: game_menu_requested.emit())
 
 
 func _menu_button(row: HBoxContainer, text: String, tooltip: String, action: Callable) -> Button:
@@ -572,7 +622,7 @@ func _build_bottom_bar() -> void:
 	_bag_label.add_theme_color_override("font_color", Color("d8c8a8"))
 	bag_row.add_child(_bag_label)
 	_camp_button = Button.new()
-	_camp_button.text = "Make camp (H)"
+	_camp_button.text = "Make camp (%s)" % Settings.key_text("depot_camp")
 	_camp_button.tooltip_text = "Ride off the trail and make camp to rest and feed the horse."
 	_camp_button.focus_mode = Control.FOCUS_NONE
 	_camp_button.add_theme_font_size_override("font_size", 13)

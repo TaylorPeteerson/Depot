@@ -352,6 +352,7 @@ func _process(delta: float) -> void:
 		lines.append("%s for the %s" % [o.cargo_name().to_lower(), o.destination])
 	main.order_board.orders_changed.emit(main.order_board.orders)
 	GameState.railroad_changed.emit()
+	Sound.play("whistle" if line == "rail" else "horn", -6.0)
 	main.hud.show_hint(_arrival_hint(", ".join(lines)))
 
 

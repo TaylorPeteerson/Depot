@@ -39,7 +39,7 @@ func refresh() -> void:
 		refresh())
 	nav.add_child(prev)
 	var which := Label.new()
-	which.text = "No. %d  ·  Day %d" % [int(issue.number), int(issue.day)]
+	which.text = "No. %d  ·  Day %d, %d" % [int(issue.number), int(issue.day), ProgressData.year_of(int(issue.day))]
 	which.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	which.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	nav.add_child(which)
@@ -62,10 +62,15 @@ func refresh() -> void:
 	col.add_theme_constant_override("separation", 6)
 	sheet.add_child(col)
 	_text(col, RailData.PAPER_NAME.to_upper(), 26, HORIZONTAL_ALIGNMENT_CENTER)
-	_text(col, "Day %d  ·  Price 5 cents  ·  %s" % [int(issue.day), GameState.company_name], 12, HORIZONTAL_ALIGNMENT_CENTER).modulate.a = 0.75
+	_text(col, "Day %d, %d  ·  Price 5 cents  ·  %s" % [int(issue.day), ProgressData.year_of(int(issue.day)), GameState.company_name], 12, HORIZONTAL_ALIGNMENT_CENTER).modulate.a = 0.75
 	col.add_child(_rule())
 	_text(col, str(issue.headline).to_upper(), 19, HORIZONTAL_ALIGNMENT_CENTER)
 	col.add_child(_rule())
+	var review: Dictionary = issue.get("review", {})
+	if not review.is_empty():
+		for line in review.lines:
+			_text(col, str(line), 14)
+		col.add_child(_rule())
 	for s in issue.stories:
 		_text(col, "-  " + str(s), 14)
 	if str(issue.get("rail", "")) != "":

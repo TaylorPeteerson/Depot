@@ -9,7 +9,7 @@ See `GAME_DESIGN.md` in the project files for the full design.
 
 1. Install **Godot 4.8 (Standard, not .NET)** from https://godotengine.org/download
 2. Open Godot, click **Import**, and pick this folder's `project.godot`.
-3. Press **F5** (or the play button) to run.
+3. Press **F5** (or the play button) to run. The game opens on the title screen.
 
 ## How to play
 
@@ -273,11 +273,37 @@ See `GAME_DESIGN.md` in the project files for the full design.
     government contract) and give lasting perks: more orders and a courier slot, 10% cheaper wages,
     25% faster reputation, then 10% more pay on every delivery. The building grows on the map.
   - A new gang, the **Coast Road Wreckers**, works the coast road.
-- **Saving:** the **Game** button (top bar) saves, loads or starts a new game.
-  **Ctrl+S** saves. The game autosaves every 3 in-game minutes and when you quit.
-  When there's a save, the game asks at start-up whether to continue.
-- Speed: the buttons at the top, or **Space** (pause), **1**, **2**, **3**.
-  **Esc** closes menus and clears your selected order.
+- **Milestone 10, the first full build:**
+  - **Title screen:** Continue (your newest save), New game, Load game, Settings, Achievements, Quit.
+  - **New game:** pick a save slot, name the company, choose a **challenge** (or free play), the
+    difficulty, hardcore, and whether to have the tutorial.
+  - **Calendar:** the game starts in spring 1876. A year is four seasons of 4 days (16 days, about
+    3 hours at 1x). The clock shows the day and the year.
+  - **Challenges** (goal and deadline, shown at the top left): *Strike it rich* ($10,000 in cash and
+    the bank by the end of 1877), *Coast to town* (reach the coast and deliver 10 imports by the end
+    of 1878), *Talking wires* (every town on your telegraph by the end of 1879), *Territorial Post*
+    (all four government contracts by the end of 1880). Miss the deadline and you carry on in free
+    play.
+  - **Tutorial:** ten steps in a small panel at the top left (open orders, take a letter, deliver
+    it, speed, buildings, parcels, naming the company, hiring, saving). Steps you've already done
+    are skipped. **Skip tutorial** turns it off; the Game menu can start it again.
+  - **Stats** (T, or Game > Stats): deliveries by kind, miles traveled, money earned and spent,
+    best day, hold-ups, losses, posses, animals, hires, rail and river shipments, towns on the wire.
+  - **Achievements:** 30 of them (first wagon, coast to town, and so on). A toast pops up when you
+    earn one. The title screen counts the ones earned in any game.
+  - **End of the year:** the first paper of each new year is a *year in review*: deliveries,
+    miles, money, hold-ups, new towns and couriers.
+  - **Sound:** placeholder sound effects and two little folk tunes, all made in code (button
+    clicks, pay, letters, train whistle, steamboat horn, gunshots, wolves, achievements).
+- **Saving:** three **save slots**, each with its own autosave. **Ctrl+S** saves to your slot; the
+  game autosaves every 3 in-game minutes and when you close the window. The **Game** button has
+  Save, Save to slot..., Load..., New game..., Stats, Settings, the tutorial, difficulty, and
+  Main menu / Quit (both save first). A save from before Milestone 10 becomes slot 1.
+- **Settings** (title screen or Game menu): master, music and effects volume, full screen, vsync,
+  tutorial on or off for new games, and **key bindings** for every menu and speed key (Esc, Enter
+  and Backspace stay fixed). Kept in `settings.cfg`, apart from the saves.
+- Speed: the buttons at the top, or **Space** (pause), **1**, **2**, **3** (keys can be changed in
+  Settings). **Esc** closes menus and clears your selected order.
 
 ### Testing shortcuts (only when run from the Godot editor)
 
@@ -297,7 +323,17 @@ See `GAME_DESIGN.md` in the project files for the full design.
 
 | Path | What it does |
 |---|---|
-| `scenes/main.tscn` | The main scene; wires the pieces below together |
+| `scenes/title.tscn` | The title screen (the game starts here) |
+| `scenes/main.tscn` | The game scene; wires the pieces below together |
+| `scripts/title_screen.gd` | Title screen: menu buttons and the backdrop drawn in code |
+| `scripts/settings.gd` | Autoload `Settings`: volumes, screen, key bindings (InputMap actions), achievements from every game |
+| `scripts/sound.gd` | Autoload `Sound`: placeholder sound effects and music, made in code |
+| `scripts/progress_data.gd` | Milestone 10 data: calendar, challenges, achievements, tutorial steps, stats rows |
+| `scripts/progress.gd` | Tutorial panel, challenge goal, achievement checks, the year's marks for the year-end paper |
+| `scripts/new_game_menu.gd` | New game: slot, company name, challenge, difficulty, tutorial |
+| `scripts/slots_menu.gd` | Load from a slot (save or autosave), delete a slot, save to another slot |
+| `scripts/settings_menu.gd` | The Settings window, with key rebinding |
+| `scripts/stats_menu.gd` | Stats and achievements |
 | `scripts/main.gd` | Game flow: orders, map clicks, couriers, hiring, wages, menus |
 | `scripts/game_state.gd` | Autoload `GameState`: cash, bank, loans, clock, deliveries, unlocks, bags, hand cart, horses, feed, property, prices |
 | `scripts/town_map.gd` | The whole territory: towns, terrain, trails, mountains, buildings, pathfinding (one for walking, one for wagons), road building, signposts, placeholder drawing |
@@ -321,7 +357,7 @@ See `GAME_DESIGN.md` in the project files for the full design.
 | `scripts/steamboats.gd` | Steamboats on the river (built on the railroad code) and ships bringing imported goods to the port |
 | `scripts/newspaper.gd` | Puts together the morning paper from the day's news |
 | `scripts/newspaper_menu.gd` | The newspaper window, with the last week of issues |
-| `scripts/game_menu.gd` | Save, load, new game, and the "welcome back" screen |
+| `scripts/game_menu.gd` | The Game menu: save, slots, load, new game, stats, settings, difficulty, main menu |
 | `scripts/map_camera.gd` | Drag to pan, wheel to zoom, town and outskirts views, click detection |
 | `scripts/hud.gd` | Minimal UI: money, speed, orders list, couriers bar, hints, letters |
 | `scripts/modal_panel.gd` | Shared base for the pop-up menus (they scroll and stay on screen) |
@@ -333,9 +369,10 @@ See `GAME_DESIGN.md` in the project files for the full design.
 
 ## Notes
 
-- All art is placeholder, drawn in code. Real pixel art can replace it later.
-- The save file is `depot_save.json` in Godot's user data folder
-  (on Windows: `%APPDATA%\Godot\app_userdata\Depot`).
+- All art and sound is placeholder, made in code. Real pixel art and recordings can replace it later.
+  "Depot" is a working title.
+- Saves are `depot_slot_1.json` to `depot_slot_3.json` (plus `_auto` copies) and settings are
+  `settings.cfg`, in Godot's user data folder (on Windows: `%APPDATA%\Godot\app_userdata\Depot`).
 - Terrain affects walking speed: roads are fast, trails nearly as fast, grass is
   normal, crop fields a bit slower, rough scrub and the creek ford are slow.
   Paths prefer roads and trails automatically. The creek can only be crossed at the ford.
