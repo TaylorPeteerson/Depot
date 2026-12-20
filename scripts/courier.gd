@@ -1,5 +1,6 @@
 class_name Courier
 extends Node2D
+
 ## A courier on foot (or, for your own courier, on horseback). Carries orders in a bag (or hand cart) measured in
 ## letter spaces (LS). It plans a list of stops (pick up here, drop off there)
 ## and walks them in order.
@@ -13,6 +14,22 @@ extends Node2D
 ##   runs the stops once and back, and boards anything going further along
 ##   the line. Post offices hand it mail sacks for the towns ahead, and hotels
 ##   send passengers to the stagecoach. Opens with the territory.
+
+## Pixel-art sprite sheets (made by tools/art/game_sprites.py). The *_coat and
+## *_paint sheets are white masks tinted with the courier's coat colour and the
+## company paint.
+const SPR_COURIER := preload("res://art/courier.png")
+const SPR_COURIER_COAT := preload("res://art/courier_coat.png")
+const SPR_RIDER := preload("res://art/rider.png")
+const SPR_RIDER_COAT := preload("res://art/rider_coat.png")
+const SPR_TEAM := preload("res://art/team_horse.png")
+const SPR_WAGON := preload("res://art/wagon.png")
+const SPR_WAGON_PAINT := preload("res://art/wagon_paint.png")
+const SPR_WAGON_COAT := preload("res://art/wagon_coat.png")
+const SPR_COACH := preload("res://art/coach.png")
+const SPR_COACH_PAINT := preload("res://art/coach_paint.png")
+const SPR_COACH_COAT := preload("res://art/coach_coat.png")
+const SPR_GUARD := preload("res://art/guard.png")
 
 signal delivered(order: Order)
 signal picked_up(order: Order)
@@ -124,6 +141,7 @@ var _dwell := -1.0  # 0 or more while handing over mail at stops[0].
 var _look_timer := 0.0
 var _step := 0.0  # For the walking bob animation.
 var _facing := 1.0  # 1 facing right, -1 facing left (for the horse).
+var _dir := 0  # Sprite row: 0 walking toward the camera, 1 away, 2 sideways.
 var _waiting_for_open := false  # Arrived at night at a closed building.
 var _resting := false  ## Night: deliveries wait until morning.
 var _shelter_day := -1  ## The day its shelter was planned (one plan a night).
@@ -699,6 +717,9 @@ func _process(delta: float) -> void:
 	var target := _path[0]
 	if absf(target.x - position.x) > 0.5:
 		_facing = signf(target.x - position.x)
+	var heading := target - position
+	if heading.length() > 0.5:
+		_dir = 2 if absf(heading.x) >= absf(heading.y) else (0 if heading.y > 0 else 1)
 	var was := position
 	position = position.move_toward(target, current_speed() * delta)
 	GameState.traveled += was.distance_to(position)
@@ -905,25 +926,38 @@ func _draw() -> void:
 	if is_camping():
 		return
 	if GameState.has_escort(courier_name) or (is_wagon and GameState.has_shotgun):
-		_draw_guard(Vector2(-12, 0) if not is_wagon else Vector2(-3, -12))
+		_draw_guard(Vector2(-13, 0) if not is_wagon else Vector2(-1, -16))
 	if _stun > 0.0:
 		# Little stars over the head.
 		var t := fmod(_step + Time.get_ticks_msec() / 150.0, TAU)
 		for i in 3:
 			var a := t + i * TAU / 3.0
-			draw_rect(Rect2(Vector2(cos(a) * 6.0, -22 + sin(a) * 2.0), Vector2(2, 2)), Color("ffe08a"))
+			draw_rect(Rect2(Vector2(cos(a) * 7.0, -29 + sin(a) * 2.0), Vector2(2, 2)), Color("ffe08a"))
 	if injury >= 0.3:
-		draw_rect(Rect2(Vector2(5, -18), Vector2(5, 2)), Color("f4f0e8"))  # Bandage cross.
-		draw_rect(Rect2(Vector2(6.5, -19.5), Vector2(2, 5)), Color("c03030"))
+		draw_rect(Rect2(Vector2(3, -22), Vector2(5, 2)), Color("f4f0e8"))  # Bandage cross.
+		draw_rect(Rect2(Vector2(4.5, -23.5), Vector2(2, 5)), Color("c03030"))
 
 
 ## A small guard with a rifle: an escort beside the courier, or a shotgun rider on the wagon.
 func _draw_guard(at: Vector2) -> void:
-	draw_rect(Rect2(at + Vector2(-2, -4), Vector2(4, 4)), Color("2e2a26"))
-	draw_rect(Rect2(at + Vector2(-3, -10), Vector2(6, 6)), Color("5a5a52"))
-	draw_rect(Rect2(at + Vector2(-2, -14), Vector2(4, 4)), Color("d8a880"))
-	draw_rect(Rect2(at + Vector2(-4, -15), Vector2(8, 1)), Color("1e1a16"))
-	draw_line(at + Vector2(3, -12), at + Vector2(8, -17), Color("3a2a1a"), 1.0)
+	_sprite(SPR_GUARD, Vector2(12, 20), 0, 0, at + Vector2(-6, -19))
+
+
+## Draws one cell of a sprite sheet. `at` is the cell's top-left corner.
+func _sprite(tex: Texture2D, cell: Vector2, col: int, row: int, at: Vector2, tint := Color.WHITE) -> void:
+	draw_texture_rect_region(tex, Rect2(at, cell), Rect2(Vector2(col, row) * cell, cell), tint)
+
+
+## A soft oval shadow on the ground under a sprite.
+func _shadow(width: float) -> void:
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, 0.3))
+	draw_circle(Vector2.ZERO, width / 2.0, Color(0.16, 0.09, 0.05, 0.3))
+	draw_set_transform(Vector2.ZERO)
+
+
+## Walking frame (0-3) from the step counter; standing still uses frame 1.
+func _frame(rate: float) -> int:
+	return int(_step * rate) % 4 if not _path.is_empty() else 1
 
 
 func _draw_body() -> void:
@@ -945,156 +979,103 @@ func _draw_body() -> void:
 	if rides_horse():
 		_draw_on_horse()
 		return
-	# Placeholder pixel courier, standing on its feet at (0, 0).
-	var bob := 0.0
-	if not _path.is_empty():
-		bob = -1.0 if fmod(_step, 2.0) < 1.0 else 0.0
-	var o := Vector2(0, bob)
+	# Pixel-art courier (art/courier.png), standing on its feet at (0, 0).
 	if selected:
-		draw_arc(Vector2.ZERO, 7.0, 0, TAU, 16, Color(1, 0.85, 0.2, 0.9), 1.0)
-	draw_rect(Rect2(Vector2(-4, -1), Vector2(8, 2)), Color(0, 0, 0, 0.3))  # shadow
+		draw_arc(Vector2(0, -2), 9.0, 0, TAU, 20, Color(1, 0.85, 0.2, 0.9), 1.0)
+	_shadow(12.0)
 	if uses_cart():
 		# Hand cart in front of the courier.
-		draw_rect(Rect2(Vector2(4, -7), Vector2(9, 5)), Color("8a6440"))
-		draw_rect(Rect2(Vector2(4, -7), Vector2(9, 1)), Color("6b4a2b"))
-		draw_rect(Rect2(Vector2(7, -3), Vector2(3, 3)), Color("3d3a4a"))
+		draw_rect(Rect2(Vector2(7, -8), Vector2(10, 6)), Color("4a2e25"))
+		draw_rect(Rect2(Vector2(8, -7), Vector2(8, 4)), Color("9a6a43"))
+		draw_rect(Rect2(Vector2(8, -7), Vector2(8, 1)), Color("c99a62"))
+		draw_circle(Vector2(12, -2), 2.5, Color("4a3328"))
+		draw_circle(Vector2(12, -2), 1.0, Color("9a6a43"))
 		if not carried.is_empty():
-			draw_rect(Rect2(Vector2(5, -10), Vector2(7, 3)), Color("b0834f"))
-	draw_rect(Rect2(o + Vector2(-2, -4), Vector2(4, 4)), Color("3d3a4a"))  # legs
-	draw_rect(Rect2(o + Vector2(-3, -10), Vector2(6, 6)), coat())  # coat
-	draw_rect(Rect2(o + Vector2(-2, -14), Vector2(4, 4)), Color("e0b48a"))  # face
-	draw_rect(Rect2(o + Vector2(-4, -15), Vector2(8, 1)), Color("4a3520"))  # hat brim
-	draw_rect(Rect2(o + Vector2(-2, -17), Vector2(4, 2)), Color("4a3520"))  # hat top
-	if uses_cart():
-		return
-	var has_letter := carried.any(func(c: Order) -> bool: return not c.is_parcel())
-	var has_parcel := carried.any(func(c: Order) -> bool: return c.is_heavy())
-	if has_letter:
-		draw_rect(Rect2(o + Vector2(2, -9), Vector2(5, 4)), Color("efe4c4"))  # letter
-		draw_rect(Rect2(o + Vector2(2, -9), Vector2(5, 1)), Color("a33a2a"))
-	if has_parcel:
-		draw_rect(Rect2(o + Vector2(-8, -11), Vector2(6, 6)), Color("b0834f"))  # box on back
-		draw_rect(Rect2(o + Vector2(-8, -9), Vector2(6, 1)), Color("6b4a2b"))
+			draw_rect(Rect2(Vector2(8, -12), Vector2(8, 5)), Color("4a2e25"))
+			draw_rect(Rect2(Vector2(9, -11), Vector2(6, 3)), Color("c4a274"))
+	var flip := _dir == 2 and _facing < 0.0
+	if flip:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
+	var f := _frame(0.6)
+	_sprite(SPR_COURIER, Vector2(16, 25), f, _dir, Vector2(-8, -24))
+	_sprite(SPR_COURIER_COAT, Vector2(16, 25), f, _dir, Vector2(-8, -24), coat())
+	draw_set_transform(Vector2.ZERO)
+	if not uses_cart() and carried.any(func(c: Order) -> bool: return c.is_heavy()):
+		# A parcel strapped to the back.
+		var px := -10.0 if _dir != 1 else -4.0
+		draw_rect(Rect2(Vector2(px, -17), Vector2(8, 7)), Color("4a2e25"))
+		draw_rect(Rect2(Vector2(px + 1, -16), Vector2(6, 5)), Color("c4a274"))
+		draw_rect(Rect2(Vector2(px + 1, -16), Vector2(6, 1)), Color("d8bb8c"))
+		draw_rect(Rect2(Vector2(px + 3, -16), Vector2(2, 5)), Color("8a5a36"))
 
 
-## Placeholder pixel horse with your courier riding it, hooves at (0, 0).
+## Pixel-art horse with the courier riding it (art/rider.png), hooves at (0, 0).
+## Each stable horse keeps its own coat: chestnut, grey or black.
 func _draw_on_horse() -> void:
-	var moving := not _path.is_empty()
-	var gait := fmod(_step * 0.8, 2.0) < 1.0 if moving else true
-	var bob := -1.0 if moving and not gait else 0.0
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(_facing, 1.0))  # Mirror when heading left.
 	if selected:
-		draw_arc(Vector2(0, -4), 11.0, 0, TAU, 20, Color(1, 0.85, 0.2, 0.9), 1.0)
-	draw_rect(Rect2(Vector2(-9, -1), Vector2(18, 2)), Color(0, 0, 0, 0.3))  # shadow
-	var coat := Color("7a4e2e")
-	var dark := Color("4a2e1a")
-	# Legs, alternating as it trots.
-	var front := 0.0 if gait else 1.0
-	draw_rect(Rect2(Vector2(-7 + front, -5), Vector2(2, 5)), dark)
-	draw_rect(Rect2(Vector2(-4 - front, -5), Vector2(2, 5)), coat)
-	draw_rect(Rect2(Vector2(3 + front, -5), Vector2(2, 5)), dark)
-	draw_rect(Rect2(Vector2(6 - front, -5), Vector2(2, 5)), coat)
-	var o := Vector2(0, bob)
-	draw_rect(Rect2(o + Vector2(-8, -10), Vector2(16, 6)), coat)  # body
-	draw_rect(Rect2(o + Vector2(6, -15), Vector2(3, 7)), coat)  # neck
-	draw_rect(Rect2(o + Vector2(7, -16), Vector2(5, 3)), coat)  # head
-	draw_rect(Rect2(o + Vector2(11, -15), Vector2(1, 2)), dark)  # muzzle
-	draw_rect(Rect2(o + Vector2(6, -16), Vector2(2, 6)), dark)  # mane
-	draw_rect(Rect2(o + Vector2(-10, -10), Vector2(2, 5)), dark)  # tail
-	# Saddlebags with whatever is being carried.
-	var has_parcel := carried.any(func(c: Order) -> bool: return c.is_heavy())
-	draw_rect(Rect2(o + Vector2(-7, -9), Vector2(4, 4)), Color("8a6440"))
-	if has_parcel:
-		draw_rect(Rect2(o + Vector2(-8, -14), Vector2(6, 4)), Color("b0834f"))
-		draw_rect(Rect2(o + Vector2(-8, -13), Vector2(6, 1)), Color("6b4a2b"))
-	# Rider.
-	draw_rect(Rect2(o + Vector2(-1, -12), Vector2(3, 4)), Color("3d3a4a"))  # leg
-	draw_rect(Rect2(o + Vector2(-2, -17), Vector2(5, 6)), coat())  # coat
-	draw_rect(Rect2(o + Vector2(-1, -21), Vector2(4, 4)), Color("e0b48a"))  # face
-	draw_rect(Rect2(o + Vector2(-3, -22), Vector2(8, 1)), Color("4a3520"))  # hat brim
-	draw_rect(Rect2(o + Vector2(-1, -24), Vector2(4, 2)), Color("4a3520"))  # hat top
-	if carried.any(func(c: Order) -> bool: return not c.is_parcel()):
-		draw_rect(Rect2(o + Vector2(3, -16), Vector2(4, 3)), Color("efe4c4"))  # letter
-		draw_rect(Rect2(o + Vector2(3, -16), Vector2(4, 1)), Color("a33a2a"))
+		draw_arc(Vector2(0, -8), 15.0, 0, TAU, 24, Color(1, 0.85, 0.2, 0.9), 1.0)
+	_shadow(24.0 if _dir == 2 else 14.0)
+	var row := posmod(horse, 3)
+	var f := _frame(0.8)
+	var col := f + (0 if _dir == 2 else (4 if _dir == 0 else 8))
+	var flip := _dir == 2 and _facing < 0.0
+	if flip:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
+	var at := Vector2(-20, -44) if _dir == 2 else Vector2(-20, -47)
+	_sprite(SPR_RIDER, Vector2(40, 48), col, row, at)
+	_sprite(SPR_RIDER_COAT, Vector2(40, 48), col, row, at, coat())
+	if _dir == 2 and carried.any(func(c: Order) -> bool: return c.is_heavy()):
+		# A parcel tied on behind the saddle.
+		draw_rect(Rect2(Vector2(-15, -27), Vector2(8, 6)), Color("4a2e25"))
+		draw_rect(Rect2(Vector2(-14, -26), Vector2(6, 4)), Color("c4a274"))
+		draw_rect(Rect2(Vector2(-12, -26), Vector2(2, 4)), Color("8a5a36"))
 	draw_set_transform(Vector2.ZERO)
 
 
-## Placeholder pixel wagon pulled by a horse, wheels on (0, 0).
-## The cargo wagon has a canvas cover; the stagecoach is a closed red coach.
+## Pixel-art wagon pulled by a horse, wheels on (0, 0). The cargo wagon
+## (art/wagon.png) has a canvas cover with a band in the company colour; the
+## stagecoach (art/coach.png) is painted in it. Both face right, mirrored for left.
 func _draw_wagon() -> void:
-	var moving := not _path.is_empty()
-	var gait := fmod(_step * 0.8, 2.0) < 1.0 if moving else true
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2(_facing, 1.0))
 	if selected:
-		draw_arc(Vector2(0, -6), 16.0, 0, TAU, 24, Color(1, 0.85, 0.2, 0.9), 1.0)
-	draw_rect(Rect2(Vector2(-13, -1), Vector2(28, 2)), Color(0, 0, 0, 0.3))  # shadow
-	# Horse in front.
-	var coat := Color("6b4a2b")
-	var dark := Color("3e2a18")
-	var front := 0.0 if gait else 1.0
-	draw_rect(Rect2(Vector2(7 + front, -4), Vector2(2, 4)), dark)
-	draw_rect(Rect2(Vector2(11 - front, -4), Vector2(2, 4)), coat)
-	draw_rect(Rect2(Vector2(6, -8), Vector2(8, 4)), coat)
-	draw_rect(Rect2(Vector2(12, -11), Vector2(2, 4)), coat)
-	draw_rect(Rect2(Vector2(13, -12), Vector2(3, 2)), coat)
-	draw_rect(Rect2(Vector2(4, -6), Vector2(3, 1)), dark)  # shaft
+		draw_arc(Vector2(4, -14), 30.0, 0, TAU, 32, Color(1, 0.85, 0.2, 0.9), 1.0)
+	draw_set_transform(Vector2(0, 0), 0.0, Vector2(_facing, 0.3))
+	draw_circle(Vector2(6, 0), 34.0, Color(0.16, 0.09, 0.05, 0.25))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2(_facing, 1.0))
+	var f := _frame(0.8)
+	# The horse (and the lead pair with the extra team) out in front.
 	if GameState.has_team:
-		# The lead pair, out in front.
-		var lead := Color("7a5a3a")
-		draw_rect(Rect2(Vector2(16 + front, -4), Vector2(2, 4)), dark)
-		draw_rect(Rect2(Vector2(20 - front, -4), Vector2(2, 4)), lead)
-		draw_rect(Rect2(Vector2(15, -8), Vector2(8, 4)), lead)
-		draw_rect(Rect2(Vector2(21, -11), Vector2(2, 4)), lead)
-		draw_rect(Rect2(Vector2(22, -12), Vector2(3, 2)), lead)
-		draw_rect(Rect2(Vector2(13, -7), Vector2(3, 1)), dark)
+		_sprite(SPR_TEAM, Vector2(36, 33), (f + 2) % 4, 0, Vector2(38, -29))
+	_sprite(SPR_TEAM, Vector2(36, 33), f, 0, Vector2(12, -29))
 	if is_stagecoach():
 		var ups: Array = GameState.stage_upgrades
 		var paint := GameState.company_paint()
-		var body := paint.lightened(0.12) if ups.has("paint") else paint.darkened(0.1)
+		var body := paint.lightened(0.12) if ups.has("paint") else paint.darkened(0.05)
 		var gold := Color("f0c850") if ups.has("paint") else Color("d8b04a")
-		draw_rect(Rect2(Vector2(-12, -14), Vector2(16, 11)), body)
-		draw_rect(Rect2(Vector2(-12, -15), Vector2(16, 2)), body.darkened(0.4))
-		var glass := Color("f4e2b0") if ups.has("seats") else Color("e8d9a8")
-		draw_rect(Rect2(Vector2(-10, -12), Vector2(4, 4)), glass)  # windows
-		draw_rect(Rect2(Vector2(-4, -12), Vector2(4, 4)), glass)
-		if ups.has("seats"):
-			draw_rect(Rect2(Vector2(-10, -10), Vector2(4, 2)), Color("8a2a4a"))  # velvet
-			draw_rect(Rect2(Vector2(-4, -10), Vector2(4, 2)), Color("8a2a4a"))
-		draw_rect(Rect2(Vector2(-12, -5), Vector2(16, 1)), gold)  # trim
-		if ups.has("paint"):
-			draw_rect(Rect2(Vector2(-12, -14), Vector2(16, 1)), gold)
-			draw_rect(Rect2(Vector2(-12, -14), Vector2(1, 10)), gold)
-			draw_rect(Rect2(Vector2(3, -14), Vector2(1, 10)), gold)
-		if ups.has("lamps"):
-			draw_rect(Rect2(Vector2(4, -13), Vector2(2, 3)), Color("ffd27a"))
-			draw_rect(Rect2(Vector2(-14, -13), Vector2(2, 3)), Color("ffd27a"))
+		var row := 1 if ups.has("lamps") else 0
+		var at := Vector2(-32, -39)
 		if ups.has("roof"):
-			for x in [-10, -6]:
-				draw_rect(Rect2(Vector2(x, -19), Vector2(3, 4)), Color("6a4a8a"))
-				draw_rect(Rect2(Vector2(x, -21), Vector2(3, 2)), Color("e0b48a"))
-		if ups.has("springs"):
-			draw_line(Vector2(-11, -3), Vector2(3, -3), Color("2e2a24"), 1.0)
-		_draw_logo(Vector2(-5, -8), gold)
+			for x in [-20, -14]:
+				draw_rect(Rect2(Vector2(x, -38), Vector2(4, 5)), Color("4a2e25"))
+				draw_rect(Rect2(Vector2(x + 1, -37), Vector2(2, 3)), Color("6a4a8a"))
+				draw_rect(Rect2(Vector2(x, -42), Vector2(4, 4)), Color("efbf92"))
+		_sprite(SPR_COACH, Vector2(48, 40), f, row, at)
+		_sprite(SPR_COACH_PAINT, Vector2(48, 40), f, row, at, body)
+		_sprite(SPR_COACH_COAT, Vector2(48, 40), f, row, at, coat())
+		if ups.has("paint"):
+			draw_rect(Rect2(at + Vector2(6, 12), Vector2(30, 1)), gold)
+			draw_rect(Rect2(at + Vector2(6, 26), Vector2(30, 1)), gold)
+		if ups.has("seats"):
+			for wx in [10, 28]:
+				draw_rect(Rect2(at + Vector2(wx, 18), Vector2(5, 2)), Color("8a2a4a"))
+		_draw_logo(Vector2(-10, -17), gold)
 	else:
-		var bed := Color("8a6440")
-		draw_rect(Rect2(Vector2(-12, -7), Vector2(16, 4)), bed)
-		draw_rect(Rect2(Vector2(-12, -14), Vector2(16, 7)), Color("e6dcc0"))  # canvas cover
-		for x in [-9, -4, 1]:
-			draw_rect(Rect2(Vector2(x, -14), Vector2(1, 7)), Color("c4b896"))
-		# A band in the company colour with the logo on it.
-		draw_rect(Rect2(Vector2(-12, -12), Vector2(16, 4)), GameState.company_paint())
-		_draw_logo(Vector2(-4, -10), Color("f4ead2"))
-		if not carried.is_empty():
-			draw_rect(Rect2(Vector2(-14, -9), Vector2(3, 3)), Color("b0834f"))  # crate on the tail
-	# Wheels.
-	draw_circle(Vector2(-9, -2), 2.5, Color("3d3a4a"))
-	draw_circle(Vector2(1, -2), 2.5, Color("3d3a4a"))
-	draw_circle(Vector2(-9, -2), 1.0, Color("8a7a5a"))
-	draw_circle(Vector2(1, -2), 1.0, Color("8a7a5a"))
-	# Teamster up front.
-	draw_rect(Rect2(Vector2(2, -17), Vector2(4, 5)), coat())
-	draw_rect(Rect2(Vector2(3, -20), Vector2(3, 3)), Color("e0b48a"))
-	draw_rect(Rect2(Vector2(1, -21), Vector2(6, 1)), Color("4a3520"))
+		var row := 0 if carried.is_empty() else 1
+		var at := Vector2(-30, -35)
+		_sprite(SPR_WAGON, Vector2(46, 36), f, row, at)
+		_sprite(SPR_WAGON_PAINT, Vector2(46, 36), f, row, at, GameState.company_paint())
+		_sprite(SPR_WAGON_COAT, Vector2(46, 36), f, row, at, coat())
+		_draw_logo(Vector2(-10, -20), Color("f4ead2"))
 	draw_set_transform(Vector2.ZERO)
 
 
