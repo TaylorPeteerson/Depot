@@ -1,26 +1,25 @@
 extends Control
 ## Milestone 10: the title screen. Continue, a new game, load a slot,
-## settings, achievements and quit. The backdrop is drawn in code (placeholder
-## art): a desert evening with mesas, telegraph poles and a passing train.
+## settings, achievements and quit. The backdrop is pixel art (art/title_bg.png):
+## a desert evening with mesas, telegraph poles and a passing train.
 
 ## Placeholder until the game has its final name.
 const GAME_TITLE := "Depot"
 const TAGLINE := "Mail and freight on the frontier, 1876"
 const VERSION := "First full build (Milestone 10)"
 
+const BG := preload("res://art/title_bg.png")
+const TRAIN := preload("res://art/title_train.png")
+const RAIL_Y := 142  ## The rail's row in the backdrop art.
+
 var _train_x := -300.0
 var _buttons: VBoxContainer
-var _stars: Array[Vector2] = []
 
 
 func _ready() -> void:
 	GameState.migrate_old_save()
 	Engine.time_scale = 1.0
 	get_tree().paused = false
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 7
-	for i in 70:
-		_stars.append(Vector2(rng.randf(), rng.randf() * 0.4))
 	_build()
 	Sound.music("title")
 	resized.connect(queue_redraw)
@@ -54,7 +53,7 @@ func _build() -> void:
 	col.add_child(_buttons)
 	_fill_buttons()
 	var foot := Label.new()
-	foot.text = "%s  ·  Placeholder name, art and sound" % VERSION
+	foot.text = "%s  ·  Placeholder name and sound" % VERSION
 	foot.add_theme_font_size_override("font_size", 12)
 	foot.modulate = Color(1, 1, 1, 0.5)
 	foot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -106,106 +105,28 @@ func _open(menu: ModalPanel) -> void:
 
 func _process(delta: float) -> void:
 	_train_x += delta * 46.0
-	if _train_x > size.x + 400.0:
-		_train_x = -420.0
+	if _train_x > size.x + 40.0:
+		_train_x = -TRAIN.get_width() * 5.0
 	queue_redraw()
 
 
 func _draw() -> void:
-	var w := size.x
-	var h := size.y
-	# Evening sky in bands.
-	var bands := [Color("1d1a3a"), Color("3b2b55"), Color("6e3d5c"), Color("b5584a"), Color("e98a4a"), Color("f6c46a")]
-	var sky_h := h * 0.62
-	for i in bands.size():
-		draw_rect(Rect2(0, sky_h * i / bands.size(), w, sky_h / bands.size() + 1), bands[i])
-	for s in _stars:
-		draw_rect(Rect2(s.x * w, s.y * h, 2, 2), Color(1, 1, 0.9, 0.6))
-	# The sun going down.
-	draw_circle(Vector2(w * 0.72, sky_h - 10), 70, Color("ffd98a"))
-	draw_circle(Vector2(w * 0.72, sky_h - 10), 56, Color("ffe9b0"))
-	# Far mesas.
-	var far := Color("7a3f48")
-	_mesa(w * 0.48, sky_h, 260, 90, far)
-	_mesa(w * 0.86, sky_h, 180, 60, far)
-	_mesa(w * 0.62, sky_h, 120, 140, far.darkened(0.1))
-	# Ground.
-	draw_rect(Rect2(0, sky_h, w, h - sky_h), Color("8a5a36"))
-	draw_rect(Rect2(0, sky_h, w, 14), Color("a46b3e"))
-	for i in 40:
-		var x := fmod(i * 137.0, w)
-		var y := sky_h + 30 + fmod(i * 59.0, h - sky_h - 40)
-		draw_rect(Rect2(x, y, 10, 3), Color("6f4a2c"))
-	# The railroad.
-	var rail_y := sky_h + 70
-	draw_rect(Rect2(0, rail_y + 6, w, 4), Color("4a3020"))
-	for x in range(0, int(w), 18):
-		draw_rect(Rect2(x, rail_y + 4, 8, 8), Color("5c3a22"))
-	draw_line(Vector2(0, rail_y + 4), Vector2(w, rail_y + 4), Color("b8b0a0"), 2)
-	# Telegraph poles and wire.
-	var prev := Vector2.ZERO
-	for x in range(40, int(w) + 160, 160):
-		var top := Vector2(x, rail_y - 74)
-		draw_rect(Rect2(x - 2, rail_y - 74, 4, 78), Color("3a2414"))
-		draw_rect(Rect2(x - 12, rail_y - 70, 24, 3), Color("3a2414"))
-		if prev != Vector2.ZERO:
-			_sag(prev + Vector2(-10, 4), top + Vector2(-10, 4))
-			_sag(prev + Vector2(10, 4), top + Vector2(10, 4))
-		prev = top
-	_draw_train(Vector2(_train_x, rail_y))
-	# Cactus up front.
-	_cactus(Vector2(w * 0.9, h - 60), 1.4)
-	_cactus(Vector2(w * 0.55, h - 30), 1.0)
-
-
-func _mesa(cx: float, base: float, width: float, height: float, c: Color) -> void:
-	var pts := PackedVector2Array([Vector2(cx - width / 2 - 30, base), Vector2(cx - width / 2, base - height),
-		Vector2(cx + width / 2, base - height), Vector2(cx + width / 2 + 30, base)])
-	draw_colored_polygon(pts, c)
-
-
-func _sag(a: Vector2, b: Vector2) -> void:
-	var pts := PackedVector2Array()
-	for i in 9:
-		var t := i / 8.0
-		pts.append(a.lerp(b, t) + Vector2(0, sin(t * PI) * 10))
-	draw_polyline(pts, Color(0.1, 0.06, 0.04, 0.8), 1.0)
-
-
-func _draw_train(at: Vector2) -> void:
-	var dark := Color("231511")
-	# Engine (facing right).
-	var x := at.x
-	var y := at.y
-	draw_rect(Rect2(x + 250, y - 34, 70, 30), dark)  # Boiler.
-	draw_rect(Rect2(x + 228, y - 52, 30, 48), dark)  # Cab.
-	draw_rect(Rect2(x + 224, y - 56, 38, 6), dark)
-	draw_rect(Rect2(x + 296, y - 58, 12, 24), dark)  # Stack.
-	draw_rect(Rect2(x + 292, y - 62, 20, 6), dark)
-	draw_colored_polygon(PackedVector2Array([Vector2(x + 320, y - 4), Vector2(x + 340, y), Vector2(x + 320, y)]), dark)
-	draw_rect(Rect2(x + 236, y - 46, 14, 12), Color("f6c46a"))  # Lit cab window.
-	for wx in [262, 282, 304]:
-		draw_circle(Vector2(x + wx, y), 8, dark)
-	# Tender and two cars.
-	draw_rect(Rect2(x + 186, y - 30, 38, 26), dark)
-	for i in 2:
-		var cx := x + 20 + i * 84
-		draw_rect(Rect2(cx, y - 40, 76, 36), dark)
-		draw_rect(Rect2(cx - 2, y - 44, 80, 5), dark)
-		for k in 3:
-			draw_rect(Rect2(cx + 8 + k * 22, y - 32, 12, 10), Color("f6c46a", 0.85))
-		draw_circle(Vector2(cx + 14, y), 6, dark)
-		draw_circle(Vector2(cx + 62, y), 6, dark)
-	# Smoke puffs drifting back.
+	# The pixel-art backdrop (art/title_bg.png, 320x180), scaled up by whole
+	# steps to cover the window, with the evening train rolling across.
+	var step := ceilf(maxf(size.x / BG.get_width(), size.y / BG.get_height()))
+	var bg_size := Vector2(BG.get_width(), BG.get_height()) * step
+	var origin := ((size - bg_size) / 2.0).floor()
+	draw_texture_rect(BG, Rect2(origin, bg_size), false)
+	# _train_x runs across the window in screen pixels; snap it to the art's pixels.
+	var tx := floorf((_train_x - origin.x) / step)
+	var train_at := origin + Vector2(tx, RAIL_Y - TRAIN.get_height() + 3) * step
+	draw_texture_rect(TRAIN, Rect2(train_at, Vector2(TRAIN.get_width(), TRAIN.get_height()) * step), false)
+	# Smoke puffs from the stack, drifting back as squares of pixels.
 	for i in 5:
-		var p := Vector2(x + 300 - i * 34, y - 70 - i * 9)
-		draw_circle(p, 9 + i * 4, Color(0.85, 0.8, 0.75, 0.35 - i * 0.05))
+		var age := fmod(_train_x / 60.0 + i / 5.0, 1.0)
+		var puff := Vector2(tx + 152 - age * 40.0, -6.0 - age * 22.0).floor()
+		var r := floorf(2.0 + age * 5.0)
+		draw_rect(Rect2(train_at + (puff - Vector2(r, r)) * step - Vector2(0, 0), Vector2(r * 2, r * 2) * step),
+			Color(0.95, 0.9, 0.85, 0.55 * (1.0 - age)))
 
 
-func _cactus(at: Vector2, s: float) -> void:
-	var c := Color("2e4a2a")
-	draw_rect(Rect2(at.x - 6 * s, at.y - 60 * s, 12 * s, 60 * s), c)
-	draw_rect(Rect2(at.x - 22 * s, at.y - 40 * s, 8 * s, 22 * s), c)
-	draw_rect(Rect2(at.x - 22 * s, at.y - 22 * s, 18 * s, 6 * s), c)
-	draw_rect(Rect2(at.x + 14 * s, at.y - 48 * s, 8 * s, 20 * s), c)
-	draw_rect(Rect2(at.x + 4 * s, at.y - 32 * s, 18 * s, 6 * s), c)

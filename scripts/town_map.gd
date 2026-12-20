@@ -2,7 +2,7 @@ class_name TownMap
 extends Node2D
 ## The top-down map: the town in the middle and the outskirts around it
 ## (farms, a ranch, a mine...). Terrain tiles, buildings and pathfinding.
-## Everything is placeholder art drawn in code, so art never blocks code.
+## Ground tiles are made in code; buildings come from BuildingArt (pixel art made at load).
 ##
 ## Until the player is ready to leave town, the camera is kept inside the town.
 
@@ -1310,22 +1310,17 @@ func _draw_property(far: bool) -> void:
 				draw_rect(Rect2(Vector2(x - 1, r.end.y - 2), Vector2(3, 4)), post)
 			_draw_plot_buildings(r, far)
 		elif GameState.is_restored(key):
-			# A tidy way station: fresh roof, lamp and a flag in the company colour.
-			draw_rect(Rect2(r.position + Vector2(2, 2), r.size), Color(0, 0, 0, 0.25))
-			draw_rect(r, Color("a08060"))
-			draw_rect(Rect2(r.position, Vector2(r.size.x, 7)), Color("6b3a2a"))
-			draw_rect(Rect2(r.position + Vector2(r.size.x / 2 - 3, r.size.y - 9), Vector2(6, 9)), Color("4a3020"))
-			draw_rect(Rect2(r.position + Vector2(5, 12), Vector2(5, 5)), Color("ffd27a"))
+			# A tidy way station: fresh paint, lit windows and a flag in the company colour.
+			draw_rect(Rect2(r.position + Vector2(3, 3), r.size), Color(0.16, 0.09, 0.05, 0.25))
+			draw_texture(BuildingArt.picture(key + "_station", Vector2i(r.size), "house", Color("b08a62"), "south", -1,
+				_was_night, false, GameState.company_paint().darkened(0.2)), r.position)
 			draw_rect(Rect2(r.end + Vector2(2, -26), Vector2(1, 26)), Color("4a3520"))
 			draw_rect(Rect2(r.end + Vector2(3, -26), Vector2(8, 5)), GameState.company_paint())
 			label = "%s  ·  way station" % GameState.PROPERTY[key].name
 		else:
 			# A leaning old building.
-			draw_rect(Rect2(r.position + Vector2(2, 2), r.size), Color(0, 0, 0, 0.25))
-			draw_rect(r, Color("7a6a55"))
-			draw_rect(Rect2(r.position, Vector2(r.size.x, 6)), Color("4e4234"))
-			draw_rect(Rect2(r.position + Vector2(r.size.x / 2 - 3, r.size.y - 8), Vector2(6, 8)), Color("3a3026"))
-			draw_line(r.position + Vector2(4, 10), r.position + Vector2(14, 18), Color("4e4234"), 1.0)
+			draw_rect(Rect2(r.position + Vector2(3, 3), r.size), Color(0.16, 0.09, 0.05, 0.25))
+			draw_texture(BuildingArt.picture(key + "_ruin", Vector2i(r.size), "ruin", Color("8a7c68")), r.position)
 			if GameState.construction.has("restore:" + key):
 				_draw_scaffold(r)
 				label = "%s  ·  being restored" % GameState.PROPERTY[key].name
@@ -1343,10 +1338,11 @@ func _draw_plot_buildings(plot: Rect2, far: bool) -> void:
 		var r := Rect2(plot.position + Vector2(i * w + 10, 14), Vector2(w - 20, plot.size.y - 30))
 		var info: Dictionary = CompanyData.PLOT_BUILDINGS[key]
 		var walls := {"stable": Color("6b4a2b"), "office": Color("4f6d8a"), "bunkhouse": Color("8a6440")}[key] as Color
-		draw_rect(Rect2(r.position + Vector2(2, 2), r.size), Color(0, 0, 0, 0.25))
-		draw_rect(r, walls)
-		draw_rect(Rect2(r.position, Vector2(r.size.x, 7)), GameState.company_paint().darkened(0.2))
-		draw_rect(Rect2(Vector2(r.get_center().x - 4, r.end.y - 10), Vector2(8, 10)), walls.darkened(0.55))
+		var kind := {"stable": "barn", "office": "shop", "bunkhouse": "house"}[key] as String
+		r = Rect2(r.position.floor(), r.size.floor())
+		draw_rect(Rect2(r.position + Vector2(3, 3), r.size), Color(0.16, 0.09, 0.05, 0.25))
+		draw_texture(BuildingArt.picture("plot_" + key, Vector2i(r.size), kind, walls, "south", -1, _was_night, false,
+			GameState.company_paint().darkened(0.2)), r.position)
 		if GameState.construction.has("plot:" + key):
 			_draw_scaffold(r)
 		if not far:
@@ -1374,27 +1370,20 @@ func _draw_headquarters(far: bool) -> void:
 	var w: float = lot.size.x * widths[level - 1]
 	var h: float = lot.size.y * heights[level - 1]
 	var r := Rect2(Vector2(lot.get_center().x - w / 2.0, lot.end.y - h), Vector2(w, h))
-	var walls := [Color("a08060"), Color("9a4a34"), Color("b8ae94"), Color("c8bfa8")][level - 1] as Color
-	draw_rect(Rect2(r.position + Vector2(3, 3), r.size), Color(0, 0, 0, 0.25))
-	draw_rect(r, walls)
-	draw_rect(Rect2(r.position, Vector2(r.size.x, 8)), paint.darkened(0.25))
-	# Windows in rows.
-	var lit := _was_night
-	for row in range(1, level + 1):
-		var y := r.position.y + 10 + (row - 1) * 14
-		if y + 8 > r.end.y - 12:
-			break
-		for x in range(int(r.position.x) + 8, int(r.end.x) - 8, 14):
-			draw_rect(Rect2(Vector2(x, y), Vector2(6, 8)), Color("ffd27a") if lit else Color("8aa0b0"))
-	draw_rect(Rect2(Vector2(r.get_center().x - 6, r.end.y - 14), Vector2(12, 14)), walls.darkened(0.55))
-	if level >= 3:
-		# Columns either side of the door.
-		for dx in [-12, 9]:
-			draw_rect(Rect2(Vector2(r.get_center().x + dx, r.end.y - 20), Vector2(3, 20)), Color("efe4c4"))
+	var walls := [Color("b08a62"), Color("9a4a34"), Color("c8bea4"), Color("d8cfb8")][level - 1] as Color
+	var kind := ["shop", "brick", "hall", "hall"][level - 1] as String
+	r = Rect2(r.position.floor(), r.size.floor())
+	draw_rect(Rect2(r.position + Vector2(3, 3), r.size), Color(0.16, 0.09, 0.05, 0.25))
+	draw_texture(BuildingArt.picture("hq_%d" % level, Vector2i(r.size), kind, walls, "south", -1, _was_night, false,
+		paint.darkened(0.25)), r.position)
 	if level >= 4:
 		# A clock tower with the company flag.
-		var tower := Rect2(Vector2(r.get_center().x - 9, r.position.y - 26), Vector2(18, 26))
-		draw_rect(tower, walls.darkened(0.1))
+		var tower := Rect2(Vector2(r.get_center().x - 9, r.position.y - 26), Vector2(18, 28))
+		draw_rect(tower.grow(1), Color("4a2e25"))
+		draw_rect(tower, walls)
+		draw_rect(Rect2(tower.position, Vector2(3, tower.size.y)), walls.lightened(0.12))
+		draw_rect(Rect2(tower.position + Vector2(-2, -3), Vector2(22, 4)), paint.darkened(0.25))
+		draw_circle(tower.get_center() + Vector2(0, -3), 6.0, Color("4a2e25"))
 		draw_circle(tower.get_center() + Vector2(0, -3), 5.0, Color("efe4c4"))
 		draw_line(tower.get_center() + Vector2(0, -3), tower.get_center() + Vector2(0, -7), Color("3a2a1a"), 1.0)
 		draw_rect(Rect2(Vector2(tower.get_center().x - 1, tower.position.y - 16), Vector2(2, 16)), Color("4a3520"))

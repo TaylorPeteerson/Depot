@@ -15,6 +15,11 @@ extends Node2D
 
 var town_map: TownMap
 var main: Node
+const WOLF := preload("res://art/wolf.png")
+const BEAR := preload("res://art/bear.png")
+const BUFFALO := preload("res://art/buffalo.png")
+const TENT := preload("res://art/tent.png")
+
 var animals: Array = []  ## [{"kind", "home", "pos", "target", "cooldown", "chasing", "wander"}]
 var _check := 0.0
 var _redraw := 0.0
@@ -346,9 +351,11 @@ func _draw_gangs(s: float) -> void:
 			var h := TownMap.tile_to_world(g.hideout)
 			s *= 1.5
 			# A dark tent with a red flag.
-			draw_colored_polygon(PackedVector2Array([h + Vector2(-8, 4) * s, h + Vector2(0, -8) * s, h + Vector2(8, 4) * s]), Color("3a2a22"))
-			draw_line(h + Vector2(0, -8) * s, h + Vector2(0, -16) * s, Color("2a1a10"), 1.5 * s)
-			draw_rect(Rect2(h + Vector2(0, -16) * s, Vector2(6, 4) * s), Color("c03030"))
+			draw_set_transform(h, 0.0, Vector2(s, s))
+			draw_texture_rect_region(TENT, Rect2(-12, -14, 24, 18), Rect2(24, 0, 24, 18))
+			draw_set_transform(Vector2.ZERO)
+			draw_line(h + Vector2(0, -13) * s, h + Vector2(0, -22) * s, Color("2a1a10"), 1.5 * s)
+			draw_rect(Rect2(h + Vector2(0, -22) * s, Vector2(6, 4) * s), Color("c03030"))
 			var fs2 := roundi(8 * s)
 			draw_string(font, h + Vector2(-16, 13) * s, "Hideout", HORIZONTAL_ALIGNMENT_LEFT, -1, fs2, Color("ffb0a0"))
 			s /= 1.5
@@ -356,28 +363,28 @@ func _draw_gangs(s: float) -> void:
 
 func _draw_animal(a: Dictionary, s: float, far: bool) -> void:
 	var p: Vector2 = a.pos
+	var moving := (a.target as Vector2).distance_to(p) > 2.0
+	var facing := -1.0 if (a.target as Vector2).x < p.x - 0.5 else 1.0
+	var t := Time.get_ticks_msec() / 220.0
 	match a.kind:
 		"wolves":
-			var col := Color("6e6a66")
 			for i in 3:
-				var o := Vector2(i * 5 - 5, (i % 2) * 3) * s
-				draw_rect(Rect2(p + o + Vector2(-3, -3) * s, Vector2(6, 3) * s), col)
-				draw_rect(Rect2(p + o + Vector2(2, -5) * s, Vector2(3, 3) * s), col.darkened(0.2))
-				draw_rect(Rect2(p + o + Vector2(-4, -4) * s, Vector2(2, 1) * s), col.darkened(0.3))
+				var o := Vector2(i * 7 - 7, (i % 2) * 4) * s
+				_sprite(WOLF, Vector2(16, 11), p + o, s, facing, int(t + i) % 2 if moving else 0)
 		"bear":
-			var col := Color("5a3a22")
-			draw_rect(Rect2(p + Vector2(-6, -6) * s, Vector2(11, 6) * s), col)
-			draw_rect(Rect2(p + Vector2(4, -8) * s, Vector2(5, 5) * s), col.darkened(0.1))
-			draw_rect(Rect2(p + Vector2(4, -9) * s, Vector2(2, 2) * s), col.darkened(0.3))
-			draw_rect(Rect2(p + Vector2(-5, 0) * s, Vector2(2, 2) * s), col.darkened(0.3))
-			draw_rect(Rect2(p + Vector2(2, 0) * s, Vector2(2, 2) * s), col.darkened(0.3))
+			_sprite(BEAR, Vector2(22, 15), p, s, facing, int(t) % 2 if moving else 0)
 		"buffalo":
-			var col := Color("4a3020")
 			var r: float = float(DangerData.ANIMALS.buffalo.herd_radius) * TownMap.TILE
 			if far:
 				draw_circle(p, r, Color(0.3, 0.2, 0.12, 0.35))
 			for i in 9:
 				var ang := i * 2.4
 				var o := Vector2(cos(ang), sin(ang)) * (r * 0.25 + (i % 3) * r * 0.22)
-				draw_rect(Rect2(p + o + Vector2(-4, -3) * s, Vector2(8, 4) * s), col)
-				draw_rect(Rect2(p + o + Vector2(3, -4) * s, Vector2(3, 3) * s), col.darkened(0.25))
+				_sprite(BUFFALO, Vector2(20, 14), p + o, s, facing, int(t * 0.7 + i) % 2 if moving else 0)
+
+
+## One animal sprite standing on `at`, mirrored to face left when `facing` is -1.
+func _sprite(tex: Texture2D, cell: Vector2, at: Vector2, s: float, facing: float, frame: int) -> void:
+	draw_set_transform(at, 0.0, Vector2(s * facing, s))
+	draw_texture_rect_region(tex, Rect2(Vector2(-cell.x / 2.0, -cell.y), cell), Rect2(Vector2(frame * cell.x, 0), cell))
+	draw_set_transform(Vector2.ZERO)

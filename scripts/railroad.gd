@@ -9,6 +9,9 @@ extends Node2D
 ## (rail_stage 1), it rides the next train to the depot in the town it's going
 ## to, and waits there (rail_stage 2) for any courier to take it the last stretch.
 
+const TRAIN_ART := preload("res://art/train.png")  ## Cars seen from above: engine, tender, mail, freight, coach.
+const TRAIN_PAINT := preload("res://art/train_paint.png")  ## The mail car's roof, tinted with the company paint.
+
 var main: Node
 var town_map: TownMap
 
@@ -451,37 +454,20 @@ func _draw_train(dir: int, e: float, view: Rect2) -> void:
 		var p: Array = _at(d)
 		var angle: float = p[1] + (0.0 if dir == 0 else PI)
 		draw_set_transform(p[0], angle, Vector2(sc, sc))
-		match cars[k]:
-			"engine": _draw_engine()
-			"tender":
-				draw_rect(Rect2(-11, -6, 20, 12), Color("2a2a2a"))
-				draw_rect(Rect2(-9, -4, 16, 8), Color("1a1a1a"))
-			"mail":
-				draw_rect(Rect2(-12, -6, 24, 12), paint)
-				draw_rect(Rect2(-12, -6, 24, 2), paint.darkened(0.4))
-				draw_rect(Rect2(-4, -2, 8, 4), Color("efe4c4"))  # "U.S. Mail" plate
-			"freight":
-				draw_rect(Rect2(-12, -6, 24, 12), Color("7a5a3a"))
-				draw_line(Vector2(-12, -6), Vector2(12, 6), Color("5a4028"), 1.0)
-				draw_line(Vector2(-12, 6), Vector2(12, -6), Color("5a4028"), 1.0)
-			"coach":
-				draw_rect(Rect2(-12, -6, 24, 12), Color("3a5a4a"))
-				for wx in [-8, -2, 4]:
-					var lit := Color("ffd27a") if GameState.is_night() else Color("c8d8d0")
-					draw_rect(Rect2(wx, -2, 4, 4), lit)
+		var cell := ["engine", "tender", "mail", "freight", "coach"].find(cars[k])
+		var src := Rect2(cell * 26, 0, 26, 14)
+		draw_texture_rect_region(TRAIN_ART, Rect2(-13, -7, 26, 14), src)
+		if cars[k] == "mail":
+			draw_texture_rect_region(TRAIN_PAINT, Rect2(-13, -7, 26, 14), src, paint)
+		elif cars[k] == "coach" and GameState.is_night():
+			for wx in [-8, -2, 4]:
+				draw_rect(Rect2(wx, -7, 3, 1), Color("ffd27a"))  # Lamplit windows down both sides.
+				draw_rect(Rect2(wx, 6, 3, 1), Color("ffd27a"))
+		elif cars[k] == "engine" and GameState.is_night():
+			draw_circle(Vector2(13, 0), 2.0, Color("ffe08a"))  # Headlamp.
 	draw_set_transform(Vector2.ZERO)
 	# Smoke puffs drifting from the stack.
 	var front: Array = _at(head + forward * 0.4 * sc)
 	for i in 3:
 		var age := fmod(_smoke * 1.5 + i / 3.0, 1.0)
 		draw_circle(front[0] + Vector2(-6.0 * age, -10.0 - 16.0 * age) * sc, (3.0 + 4.0 * age) * sc, Color(0.85, 0.85, 0.85, 0.55 * (1.0 - age)))
-
-
-func _draw_engine() -> void:
-	draw_rect(Rect2(-12, -6, 16, 12), Color("2e2e34"))  # cab and boiler
-	draw_rect(Rect2(-12, -7, 8, 14), Color("8a2a22"))  # cab
-	draw_rect(Rect2(4, -4, 8, 8), Color("3a3a42"))  # smokebox
-	draw_circle(Vector2(8, 0), 2.5, Color("1a1a1a"))  # stack
-	draw_colored_polygon(PackedVector2Array([Vector2(12, -6), Vector2(16, 0), Vector2(12, 6)]), Color("b8402a"))  # cowcatcher
-	if GameState.is_night():
-		draw_circle(Vector2(13, 0), 2.0, Color("ffe08a"))  # headlamp
