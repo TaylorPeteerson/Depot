@@ -102,10 +102,10 @@ const ROAD_COST := {
 }
 
 const TERRAIN_COLORS := {
-	Terrain.GRASS: [Color("8a9a4b"), Color("7d8f44"), Color("97a656")],
-	Terrain.ROAD: [Color("b58f5e"), Color("a8835a"), Color("c09a68")],
-	Terrain.ROUGH: [Color("7a6a45"), Color("6b5c3b"), Color("8c7a52")],
-	Terrain.TRAIL: [Color("a68a5c"), Color("9a7f55"), Color("b39566")],
+	Terrain.GRASS: [Color("a9a35c"), Color("9a9550"), Color("b8b06a")],
+	Terrain.ROAD: [Color("d3ae77"), Color("bf9862"), Color("e0c08c")],
+	Terrain.ROUGH: [Color("9c9455"), Color("8a834a"), Color("aea566")],
+	Terrain.TRAIL: [Color("c6a26e"), Color("b18c5c"), Color("d4b282")],
 	Terrain.FIELD: [Color("c2a64e"), Color("b39845"), Color("d1b45a")],
 	Terrain.WATER: [Color("4f7d9a"), Color("47738f"), Color("6a94ad")],
 	Terrain.FORD: [Color("7f9a94"), Color("74908a"), Color("90aaa2")],
@@ -939,6 +939,31 @@ func _make_stamps() -> void:
 			img.fill(colors[0])
 			for i in 10:
 				img.set_pixel(rng.randi_range(0, TILE - 1), rng.randi_range(0, TILE - 1), colors[rng.randi_range(1, 2)])
+			if t == Terrain.GRASS or t == Terrain.ROUGH or t == Terrain.FIELD:
+				# Little tufts: two dark blades and a sunlit tip.
+				for k in 2:
+					var x := rng.randi_range(1, TILE - 4)
+					var y := rng.randi_range(2, TILE - 2)
+					var dark: Color = colors[1].darkened(0.15)
+					img.set_pixel(x, y, dark)
+					img.set_pixel(x + 2, y, dark)
+					img.set_pixel(x + 1, y - 1, dark)
+					img.set_pixel(x + 2, y - 2, colors[2].lightened(0.15))
+				if t == Terrain.GRASS and rng.randf() < 0.25:
+					img.set_pixel(rng.randi_range(1, TILE - 2), rng.randi_range(1, TILE - 2), [Color("f0d070"), Color("f4efe0"), Color("e59a7a")][rng.randi_range(0, 2)])
+			elif t == Terrain.ROAD or t == Terrain.TRAIL or t == Terrain.PASS:
+				# Pebbles with a lit top.
+				for k in 2:
+					var x := rng.randi_range(1, TILE - 2)
+					var y := rng.randi_range(2, TILE - 2)
+					img.set_pixel(x, y, colors[1].darkened(0.2))
+					img.set_pixel(x, y - 1, colors[2].lightened(0.1))
+			elif t == Terrain.WATER:
+				# Short ripples catching the light.
+				var x := rng.randi_range(1, TILE - 6)
+				var y := rng.randi_range(2, TILE - 3)
+				img.fill_rect(Rect2i(x, y, 4, 1), colors[2].lightened(0.25))
+				img.set_pixel(x + 1, y + 1, colors[1])
 			if t == Terrain.BRIDGE:
 				for y in range(3, TILE, 5):
 					img.fill_rect(Rect2i(0, y, TILE, 1), colors[1])  # Planks.
@@ -1221,31 +1246,12 @@ func _draw_building(b: TownBuilding, far: bool) -> void:
 	if b.station and not station_open(b):
 		return
 	var r := b.world_rect()
-	# Shadow, walls, roof, door.
-	draw_rect(Rect2(r.position + Vector2(2, 2), r.size), Color(0, 0, 0, 0.25))
-	draw_rect(r, b.color)
-	draw_rect(Rect2(r.position, Vector2(r.size.x, 6)), b.color.darkened(0.35))
-	var door := Rect2(b.door_world() - Vector2(3, 0), Vector2(6, 0))
-	match _door_side(b):
-		"south": door = Rect2(Vector2(b.door_world().x - 3, r.end.y - 7), Vector2(6, 7))
-		"north": door = Rect2(Vector2(b.door_world().x - 3, r.position.y + 6), Vector2(6, 7))
-		"east": door = Rect2(Vector2(r.end.x - 4, b.door_world().y - 4), Vector2(4, 8))
-		"west": door = Rect2(Vector2(r.position.x, b.door_world().y - 4), Vector2(4, 8))
-	draw_rect(door, b.color.darkened(0.6))
-	if _was_night:
-		if GameState.open_all_night(b.name):
-			# Lamplight in the windows.
-			var c := r.get_center()
-			draw_rect(Rect2(c + Vector2(-7, -1), Vector2(4, 4)), Color("ffd27a"))
-			draw_rect(Rect2(c + Vector2(3, -1), Vector2(4, 4)), Color("ffd27a"))
-		elif not far and not b.outskirts:
-			_draw_label("Closed", Vector2(r.get_center().x, r.end.y - 9), 6)
-	if b.is_post_office or b.name == "Springs Post Office":
-		# A little envelope sign.
-		var c := r.get_center() + Vector2(0, -2)
-		draw_rect(Rect2(c - Vector2(6, 4), Vector2(12, 8)), Color("efe4c4"))
-		draw_line(c - Vector2(6, 4), c, Color("8a7a5a"), 1.0)
-		draw_line(c + Vector2(6, -4), c, Color("8a7a5a"), 1.0)
+	# Soft shadow, then the building's pixel-art picture (see BuildingArt).
+	draw_rect(Rect2(r.position + Vector2(3, 3), r.size), Color(0.16, 0.09, 0.05, 0.25))
+	var lit := _was_night and GameState.open_all_night(b.name)
+	draw_texture(BuildingArt.texture_for(b, lit, _door_side(b)), r.position)
+	if _was_night and not lit and not far and not b.outskirts:
+		_draw_label("Closed", Vector2(r.get_center().x, r.end.y - 9), 6)
 	if b.landing:
 		# A plank wharf with mooring posts and a stack of cotton bales.
 		draw_rect(Rect2(r.position + Vector2(0, r.size.y - 4), Vector2(r.size.x, 4)), Color("4a3222"))
