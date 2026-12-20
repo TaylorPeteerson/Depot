@@ -13,6 +13,8 @@ See `GAME_DESIGN.md` in the project files for the full design.
 
 ## How to play
 
+The goals for the first full playtest are in [PLAYTEST.md](PLAYTEST.md).
+
 - **Drag** with the mouse to pan the map. **Mouse wheel** zooms.
 - Menu buttons along the bottom: **Orders** (O), **Couriers** (K), **Contracts** (C),
   **Outskirts/Town** (M), **Roads** (R), **Company** (P), **Paper** (N) and **Game**. The orders list and every menu can be dragged around by its title.
@@ -337,12 +339,12 @@ See `GAME_DESIGN.md` in the project files for the full design.
 | `scripts/main.gd` | Game flow: orders, map clicks, couriers, hiring, wages, menus |
 | `scripts/game_state.gd` | Autoload `GameState`: cash, bank, loans, clock, deliveries, unlocks, bags, hand cart, horses, feed, property, prices |
 | `scripts/town_map.gd` | The whole territory: towns, terrain, trails, mountains, buildings, pathfinding (one for walking, one for wagons), road building, signposts, ground tiles |
-| `scripts/building_art.gd` | Pixel-art buildings drawn in code at the size of each building: shops with false fronts and awnings, houses, barns and churches |
+| `scripts/building_art.gd` | Pixel-art buildings drawn in code at the size of each building: shops with false fronts and awnings, houses, barns, churches, ruins, and the brick and stone headquarters |
 | `scripts/fog.gd` | Fog over land nobody has explored yet |
 | `scripts/town_building.gd` | Data for one building |
 | `scripts/courier.gd` | A courier or the wagon: bag space, stops, modes (auto, route, area), slowdown, saving, drawing its sprites |
-| `art/` | Sprite sheets: courier walking in 4 directions, riders on chestnut, grey and black horses (side, front and back), team horse, cargo wagon, stagecoach, guard. `*_coat.png` and `*_paint.png` are white masks tinted with the courier's coat and the company paint |
-| `tools/art/` | The Python scripts that draw the sprite sheets (`python3 game_sprites.py <out folder>`, needs Pillow and NumPy) |
+| `art/` | Sprite sheets: courier walking in 4 directions, riders on chestnut, grey and black horses (side, front and back), team horse, cargo wagon, stagecoach, guard, train cars, steamboat, ship, wolves, bear, buffalo, tents and campfire, the title backdrop and train, and `interiors/` (13 rooms). `*_coat.png` and `*_paint.png` are white masks tinted with the courier's coat and the company paint |
+| `tools/art/` | The Python scripts that draw the art (`game_sprites.py`, `extra_sprites.py <art folder>`, `interiors.py <art/interiors folder>`; needs Pillow and NumPy) |
 | `scripts/order.gd` | One delivery order: letter or parcel, size in LS, pickup and destination |
 | `scripts/order_board.gd` | Spawns new orders over time (mail, parcels, out of town, Copper Springs, freight, passengers) |
 | `scripts/contract.gd` | One contract: what, where, how often, pay, strikes |
@@ -368,14 +370,15 @@ See `GAME_DESIGN.md` in the project files for the full design.
 | `scripts/company_menu.gd` | The Company menu: name and colours, reputation, property, branches, rivals, ledger, skills |
 | `scripts/courier_menu.gd` | Courier settings: mode, route, pickup area, letting go |
 | `scripts/building_menu.gd` | The menu that opens when you click a building (bag shop, Bank, Sheriff, Doctor, Telegraph Office, railroad depots...) |
-| `scripts/interior_portrait.gd` | Placeholder pixel-art pictures of building interiors |
+| `scripts/interior_portrait.gd` | Shows the pixel-art picture of a building's inside (art/interiors) in its menu |
 
 ## Notes
 
 - **Art style:** warm, soft-shaded 3/4 top-down pixel art on 16x16 tiles, inspired by cozy farming
   games but all original, in a dusty Western palette with warm dark-brown outlines. Couriers, horses,
-  wagons, the stagecoach, town buildings and the ground use it. Still placeholder: headquarters and
-  plot buildings, trains, steamboats, wild animals, camps, building interiors and the title backdrop.
+  wagons, the stagecoach, town buildings, headquarters, plot buildings, old properties, trains,
+  steamboats, the ship, wild animals, camps, 13 building interiors, the title screen and the ground
+  all use it.
 - Sound is placeholder, made in code. "Depot" is a working title.
 - Saves are `depot_slot_1.json` to `depot_slot_3.json` (plus `_auto` copies) and settings are
   `settings.cfg`, in Godot's user data folder (on Windows: `%APPDATA%\Godot\app_userdata\Depot`).

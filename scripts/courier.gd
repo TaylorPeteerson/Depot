@@ -30,6 +30,9 @@ const SPR_COACH := preload("res://art/coach.png")
 const SPR_COACH_PAINT := preload("res://art/coach_paint.png")
 const SPR_COACH_COAT := preload("res://art/coach_coat.png")
 const SPR_GUARD := preload("res://art/guard.png")
+const SPR_TENT := preload("res://art/tent.png")
+const SPR_CAMPFIRE := preload("res://art/campfire.png")
+const SPR_CAMP_HORSE := preload("res://art/camp_horse.png")
 
 signal delivered(order: Order)
 signal picked_up(order: Order)
@@ -1327,13 +1330,11 @@ func lose_order(order: Order) -> void:
 
 ## Tent, campfire and the horse resting beside it.
 func _draw_camp() -> void:
-	draw_rect(Rect2(Vector2(-12, -1), Vector2(24, 2)), Color(0, 0, 0, 0.3))
-	var tent := Color("d8cba4")
-	draw_colored_polygon(PackedVector2Array([Vector2(-12, 0), Vector2(-5, -10), Vector2(2, 0)]), tent)
-	draw_line(Vector2(-5, -10), Vector2(-5, 0), tent.darkened(0.4), 1.0)
-	var flicker := 1.0 if fmod(_dwell * 6.0, 2.0) < 1.0 else 0.0
-	draw_rect(Rect2(Vector2(5, -2), Vector2(5, 2)), Color("5a3a22"))
-	draw_rect(Rect2(Vector2(6, -5 - flicker), Vector2(3, 3 + flicker)), Color("f0a030"))
-	draw_rect(Rect2(Vector2(7, -6 - flicker), Vector2(1, 1)), Color("ffe08a"))
+	_shadow(30.0)
+	if rides_horse():
+		_sprite(SPR_CAMP_HORSE, Vector2(36, 33), 0, 0, Vector2(-34, -30))  # The horse rests beside the tent.
+	_sprite(SPR_TENT, Vector2(24, 18), 0, 0, Vector2(-14, -17))
+	var flicker := int(_dwell * 8.0) % 3
+	_sprite(SPR_CAMPFIRE, Vector2(12, 12), flicker, 0, Vector2(6, -11))
 	if selected:
 		draw_arc(Vector2(0, -4), 14.0, 0, TAU, 20, Color(1, 0.85, 0.2, 0.9), 1.0)

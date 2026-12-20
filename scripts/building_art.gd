@@ -29,14 +29,25 @@ static var _cache := {}
 
 ## The picture for building `b`. `lit` lights the windows (open at night).
 static func texture_for(b: TownBuilding, lit: bool, door_side: String) -> Texture2D:
-	var key := "%s|%s|%s|%s" % [b.name, lit, b.rect.size, door_side]
+	var door_x := int(b.door_world().x - b.world_rect().position.x)
+	return picture(b.name, Vector2i(b.world_rect().size), kind_of(b.name), b.color, door_side, door_x, lit,
+		b.is_post_office or "Post Office" in b.name)
+
+
+## Any building picture: `kind` is "shop", "house", "barn", "church", "ruin",
+## "brick" or "hall". `roof` (if set) replaces the roof colour, e.g. company paint.
+static func picture(name: String, size: Vector2i, kind: String, wall: Color, door_side := "south", door_x := -1,
+		lit := false, post := false, roof := Color(0, 0, 0, 0)) -> Texture2D:
+	if door_x < 0:
+		door_x = size.x / 2
+	var key := "%s|%s|%s|%s|%s|%s|%s|%s" % [name, size, kind, wall.to_html(), door_side, door_x, lit, roof.to_html()]
 	if not _cache.has(key):
-		_cache[key] = ImageTexture.create_from_image(make(b, lit, door_side))
+		var spec := {"name": name, "color": wall, "post": post, "roof": roof, "kind": kind}
+		_cache[key] = ImageTexture.create_from_image(make(spec, size.x, size.y, lit, door_side, door_x))
 	return _cache[key]
 
 
-static func kind_of(b: TownBuilding) -> String:
-	var n := b.name
+static func kind_of(n: String) -> String:
 	if "Church" in n or "Mission" in n:
 		return "church"
 	for k in ["Livery", "Stable", "Barn", "Mill", "Smelter", "Mine", "Warehouse", "Freight", "Cannery"]:
@@ -48,34 +59,43 @@ static func kind_of(b: TownBuilding) -> String:
 	return "shop"
 
 
-static func make(b: TownBuilding, lit: bool, door_side: String) -> Image:
-	var w := b.rect.size.x * TownMap.TILE
-	var h := b.rect.size.y * TownMap.TILE
+static func make(spec: Dictionary, w: int, h: int, lit: bool, door_side: String, door_x: int) -> Image:
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(b.name)
-	var door_x := int(b.door_world().x - b.world_rect().position.x)
-	var kind := kind_of(b)
-	match kind:
+	rng.seed = hash(spec.name)
+	match spec.kind:
 		"house":
-			_house(img, w, h, b, rng, lit, door_side, door_x, false)
+			_house(img, w, h, spec, rng, lit, door_side, door_x, false)
 		"barn":
-			_barn(img, w, h, b, rng, lit, door_side, door_x)
+			_barn(img, w, h, spec, rng, lit, door_side, door_x)
 		"church":
-			_house(img, w, h, b, rng, lit, door_side, door_x, true)
+			_house(img, w, h, spec, rng, lit, door_side, door_x, true)
+		"ruin":
+			_ruin(img, w, h, spec, rng, door_x)
+		"brick", "hall":
+			_hall(img, w, h, spec, rng, lit, door_x)
 		_:
-			_shop(img, w, h, b, rng, lit, door_side, door_x)
+			_shop(img, w, h, spec, rng, lit, door_side, door_x)
 	return img
+
+
+## The roof colours: picked by name, or made from spec.roof (company paint).
+static func _roof(spec: Dictionary, rng: RandomNumberGenerator, choices: Array) -> Array:
+	var pick: Array = choices[rng.randi_range(0, choices.size() - 1)]
+	var c: Color = spec.roof
+	if c.a > 0.0:
+		return [c, c.lightened(0.15), c.darkened(0.2)]
+	return pick
 
 
 # --- Building types ---------------------------------------------------------------
 
 ## False-front shop: roof behind a tall front wall, sign board, awning, boardwalk.
-static func _shop(img: Image, w: int, h: int, b: TownBuilding, rng: RandomNumberGenerator, lit: bool, door_side: String, door_x: int) -> void:
-	var roof: Array = ROOFS[rng.randi_range(0, ROOFS.size() - 1)]
+static func _shop(img: Image, w: int, h: int, spec: Dictionary, rng: RandomNumberGenerator, lit: bool, door_side: String, door_x: int) -> void:
+	var roof: Array = _roof(spec, rng, ROOFS)
 	var front_top := clampi(int(h * 0.3), 12, 26)
 	_gable_roof(img, 3, 0, w - 6, front_top + 4, roof)
-	var wall := b.color.lightened(0.12)
+	var wall: Color = (spec.color as Color).lightened(0.12)
 	_box(img, 0, front_top, w, h - front_top, wall)
 	_siding(img, 1, front_top + 3, w - 2, h - front_top - 4, wall, rng)
 	_box(img, 0, front_top - 1, w, 4, TRIM)  # Cornice.
@@ -84,11 +104,11 @@ static func _shop(img: Image, w: int, h: int, b: TownBuilding, rng: RandomNumber
 	var sign_w := mini(w - 12, 40)
 	var sx := (w - sign_w) / 2
 	var sign_col := Color("f0e2bf")
-	if b.is_post_office or "Post Office" in b.name:
+	if spec.post:
 		sign_col = Color("3f4f58")
 	_box(img, sx, front_top + 5, sign_w, 8, sign_col)
 	_r(img, sx + 1, front_top + 6, sign_w - 2, 1, sign_col.lightened(0.15))
-	if b.is_post_office or "Post Office" in b.name:
+	if spec.post:
 		var ex := w / 2 - 4
 		_box(img, ex, front_top + 6, 9, 6, Color("f6eedb"))
 		for i in 4:
@@ -129,12 +149,12 @@ static func _shop(img: Image, w: int, h: int, b: TownBuilding, rng: RandomNumber
 
 
 ## A house or church: a pitched roof seen from the front, a porch-height wall.
-static func _house(img: Image, w: int, h: int, b: TownBuilding, rng: RandomNumberGenerator, lit: bool, door_side: String, door_x: int, church: bool) -> void:
-	var roof: Array = ROOFS[rng.randi_range(0, ROOFS.size() - 1)]
+static func _house(img: Image, w: int, h: int, spec: Dictionary, rng: RandomNumberGenerator, lit: bool, door_side: String, door_x: int, church: bool) -> void:
+	var roof: Array = _roof(spec, rng, ROOFS)
 	if church:
 		roof = ROOFS[3]
 	var wall_top := clampi(int(h * 0.5), 14, h - 18)
-	var wall := b.color.lightened(0.1)
+	var wall: Color = (spec.color as Color).lightened(0.1)
 	# Front wall.
 	_box(img, 1, wall_top, w - 2, h - wall_top, wall)
 	_siding(img, 2, wall_top + 1, w - 4, h - wall_top - 2, wall, rng)
@@ -183,10 +203,10 @@ static func _house(img: Image, w: int, h: int, b: TownBuilding, rng: RandomNumbe
 
 
 ## Barn, livery, mill or works: plank walls, big double doors, a hay loft.
-static func _barn(img: Image, w: int, h: int, b: TownBuilding, rng: RandomNumberGenerator, lit: bool, door_side: String, door_x: int) -> void:
-	var roof: Array = ROOFS[2] if rng.randf() < 0.5 else ROOFS[3]
+static func _barn(img: Image, w: int, h: int, spec: Dictionary, rng: RandomNumberGenerator, lit: bool, door_side: String, door_x: int) -> void:
+	var roof: Array = _roof(spec, rng, [ROOFS[2], ROOFS[3]])
 	var wall_top := clampi(int(h * 0.42), 12, h - 20)
-	var wall := b.color
+	var wall: Color = spec.color
 	_box(img, 0, wall_top, w, h - wall_top, wall)
 	for x in range(1, w - 1):
 		var c := wall.lightened(0.1) if x % 5 == 1 else (wall.darkened(0.2) if x % 5 == 0 else wall)
@@ -217,6 +237,67 @@ static func _barn(img: Image, w: int, h: int, b: TownBuilding, rng: RandomNumber
 	else:
 		_door(img, w - 11 if door_side == "east" else 3, h - 15, 8, 14)
 	_r(img, 0, h - 1, w, 1, OUT)
+
+
+
+## An abandoned building: grey weathered boards, holes in the roof, boarded windows.
+static func _ruin(img: Image, w: int, h: int, spec: Dictionary, rng: RandomNumberGenerator, door_x: int) -> void:
+	var wall := Color("8a7c68")
+	var wall_top := clampi(int(h * 0.45), 12, h - 16)
+	_box(img, 1, wall_top, w - 2, h - wall_top, wall)
+	for x in range(2, w - 2):
+		var c := wall.lightened(0.1) if x % 4 == 1 else (wall.darkened(0.25) if x % 4 == 0 else wall)
+		_r(img, x, wall_top + 1, 1, h - wall_top - 2, c)
+	var roof := Color("5e5448")
+	_box(img, 0, 2, w, wall_top, roof)
+	for y in range(5, wall_top, 3):
+		_r(img, 1, y, w - 2, 1, roof.darkened(0.25))
+	for i in 3:
+		var hx := rng.randi_range(4, w - 10)
+		var hy := rng.randi_range(4, maxi(5, wall_top - 6))
+		_r(img, hx, hy, rng.randi_range(4, 7), 3, Color("2a2018"))  # Holes.
+	# Boarded-up window and a crooked door.
+	_box(img, 5, wall_top + 5, 10, 8, Color("3a3026"))
+	for k in 2:
+		for i in 10:
+			img.set_pixel(5 + i, wall_top + 6 + k * 3 + i / 4, Color("b0a088"))
+	_box(img, door_x - 4, h - 13, 8, 13, Color("4e4234"))
+	_r(img, door_x - 3, h - 12, 1, 11, Color("6a5c4a"))
+
+
+## The company headquarters: brick (level 2) or a pale stone hall with
+## columns (levels 3-4). Two rows of tall windows and a grand door.
+static func _hall(img: Image, w: int, h: int, spec: Dictionary, rng: RandomNumberGenerator, lit: bool, door_x: int) -> void:
+	var roof := _roof(spec, rng, ROOFS)
+	var brick: bool = spec.kind == "brick"
+	var wall: Color = spec.color
+	var top := clampi(int(h * 0.22), 8, 18)
+	_gable_roof(img, 3, 0, w - 6, top + 4, roof)
+	_box(img, 0, top, w, h - top, wall)
+	if brick:
+		for y in range(top + 1, h - 1, 3):
+			_r(img, 1, y + 2, w - 2, 1, wall.darkened(0.25))
+			var off := 0 if (y / 3) % 2 == 0 else 3
+			for x in range(1 + off, w - 1, 6):
+				_r(img, x, y, 1, 2, wall.darkened(0.25))
+	else:
+		_siding(img, 1, top + 1, w - 2, h - top - 2, wall, rng)
+	_box(img, -1, top - 1, w + 2, 5, Color("efe3c4"))  # Cornice.
+	_r(img, 0, top + 2, w, 1, Color("c8b89a"))
+	var rows := 2 if h - top >= 48 else 1
+	for row in rows:
+		var y := top + 8 + row * 18
+		for cx in range(12, w - 8, 18):
+			if absi(cx + 4 - door_x) < 12 and row == rows - 1:
+				continue
+			_window(img, cx, y, 9, 13, lit, false)
+	_door(img, door_x - 6, h - 18, 13, 17, Color("5a3a26"))
+	_box(img, door_x - 8, h - 21, 17, 4, Color("efe3c4"))
+	if not brick:
+		for dx in [-14, 10]:
+			_box(img, door_x + dx, top + 4, 5, h - top - 5, Color("f2ead8"))  # Columns.
+			_r(img, door_x + dx + 1, top + 5, 1, h - top - 7, Color("ffffff"))
+	_r(img, 0, h - 2, w, 2, Color("b8a888"))  # Front steps.
 
 
 # --- Pieces -------------------------------------------------------------------

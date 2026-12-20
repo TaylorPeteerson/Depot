@@ -1,5 +1,6 @@
 class_name Steamboats
 extends Railroad
+
 ## Milestone 9: steamboats on the Muddy Fork, from Mesa Landing down to the sea
 ## at Port Ransome. They work like the railroad (an order goes to the landing in
 ## its town, rides the next boat and waits at the far landing), on a timetable
@@ -8,6 +9,10 @@ extends Railroad
 ##
 ## Ships also come in from the sea to Port Ransome twice a day with imported
 ## goods for stores all over the territory.
+
+const BOAT_ART := preload("res://art/steamboat.png")
+const BOAT_PAINT := preload("res://art/steamboat_paint.png")
+const SHIP_ART := preload("res://art/ship.png")
 
 var _waves := 0.0
 var _ship_check := 0.0
@@ -180,22 +185,16 @@ func _draw_train(dir: int, e: float, view: Rect2) -> void:
 			Color(1, 1, 1, 0.5 - off / 40.0), 1.0)
 
 
-## A stern-wheeler, facing right: hull, two decks, twin stacks, the paddle wheel.
+## A stern-wheeler, facing right (art/steamboat.png): the paddle wheel turns,
+## the cabin trim takes the company paint once you buy the cabins, and the
+## windows light up at night.
 func _draw_boat() -> void:
-	var paint := GameState.company_paint() if GameState.has_cabin else Color("8a2a22")
-	draw_colored_polygon(PackedVector2Array([Vector2(-16, 2), Vector2(18, 2), Vector2(14, 7), Vector2(-16, 7)]), Color("efe4c4"))
-	draw_rect(Rect2(-14, -4, 24, 6), Color("f4ead2"))  # Main deck
-	draw_rect(Rect2(-10, -9, 16, 5), Color("e8dcc0"))  # Texas deck
-	draw_rect(Rect2(-12, -4, 4, 2), paint)
-	draw_rect(Rect2(2, -18, 2, 9), Color("2a2a2a"))  # Stacks
-	draw_rect(Rect2(6, -18, 2, 9), Color("2a2a2a"))
-	draw_rect(Rect2(-20, -3, 5, 9), Color("8a3a2a"))  # Paddle wheel
-	for k in 3:
-		var y := -2 + fmod(_waves * 8.0 + k * 3.0, 9.0)
-		draw_line(Vector2(-20, y), Vector2(-15, y), Color("3a1a12"), 1.0)
-	if GameState.is_night():
-		for x in [-10, -4, 2]:
-			draw_rect(Rect2(x, -2, 2, 2), Color("ffd27a"))
+	var paint := GameState.company_paint() if GameState.has_cabin else Color("a8473a")
+	var frame := int(_waves * 8.0) % 4
+	var row := 1 if GameState.is_night() else 0
+	var src := Rect2(frame * 52, row * 40, 52, 40)
+	draw_texture_rect_region(BOAT_ART, Rect2(-26, -26, 52, 40), src)
+	draw_texture_rect_region(BOAT_PAINT, Rect2(-26, -26, 52, 40), src, paint)
 
 
 ## An ocean ship tied up off the wharf while it's in port.
@@ -203,10 +202,5 @@ func _draw_ship() -> void:
 	var p := TownMap.tile_to_world(Vector2i(522, 232))
 	var sc := _scale() * (0.8 if _scale() > 1.0 else 1.0)
 	draw_set_transform(p, 0.0, Vector2(sc, sc))
-	draw_colored_polygon(PackedVector2Array([Vector2(-26, 0), Vector2(28, 0), Vector2(20, 9), Vector2(-22, 9)]), Color("3a2a22"))
-	draw_rect(Rect2(-18, -4, 30, 4), Color("e8dcc0"))
-	for mx in [-12, 4, 18]:
-		draw_rect(Rect2(mx, -30, 2, 26), Color("5a4030"))
-		draw_rect(Rect2(mx - 7, -26, 16, 9), Color(0.95, 0.93, 0.85, 0.9))
-	draw_rect(Rect2(-4, -12, 3, 8), Color("2a2a2a"))  # A funnel: half sail, half steam.
+	draw_texture(SHIP_ART, Vector2(-35, -38))
 	draw_set_transform(Vector2.ZERO)
