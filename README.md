@@ -11,6 +11,16 @@ See `GAME_DESIGN.md` in the project files for the full design.
 2. Open Godot, click **Import**, and pick this folder's `project.godot`.
 3. Press **F5** (or the play button) to run. The game opens on the title screen.
 
+### Building the Windows .exe
+
+`export_presets.cfg` has a **Windows Desktop** preset that makes one self-contained `Depot.exe` (the game data is embedded, so no other files are needed). In Godot, use **Project > Export > Windows Desktop > Export Project**, or from a command line:
+
+```
+godot --headless --path . --export-release "Windows Desktop" build/windows/Depot.exe
+```
+
+You need the Godot 4.8 export templates installed (Godot offers to download them the first time you export). The `build/` folder is ignored by git.
+
 ## How to play
 
 The goals for the first full playtest are in [PLAYTEST.md](PLAYTEST.md).
